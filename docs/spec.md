@@ -255,10 +255,16 @@ bounded.
 ## 8. Ops interface (internal port, default `:9090`, unauthenticated)
 
 - `/healthz`: process is up.
-- `/readyz`: state DB opens and the public listener is accepting. Sync
-  freshness is deliberately not part of readiness.
-- `/metrics`: Prometheus. Every metric is listed in `docs/observability.md`; a
-  test fails if the two differ.
+- `/readyz`: `200` when every named readiness check passes, `503` otherwise,
+  with a JSON body listing each check and its result. The checks are
+  `state_db` (the state DB answers) and `public_listener` (the public
+  listener is accepting). Sync freshness is deliberately not part of
+  readiness.
+- `/metrics`: Prometheus. Every `ghmirror_*` metric is listed in
+  `docs/observability.md`; a test fails if the two differ. The Go runtime and
+  process collectors are served alongside.
+
+Any other path is `404`; only `GET` and `HEAD` are allowed.
 
 Traces: OpenTelemetry over OTLP/HTTP, enabled when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Spans: sync cycle, repository sync, each git command, each GitHub API
@@ -272,7 +278,37 @@ after each completed cycle.
 and data dir; print what would be mirrored and skipped), `refs-at <repo>
 <RFC3339>`, `export <repo> --at <RFC3339>` (bundle to stdout), `app-manifest`
 (create the GitHub App through a localhost callback; writes the App ID and
-key), `version`.
+key), `version`, `help [command]`.
+
+- Exit codes: `0` success, `1` the command failed, `2` the command line was
+  wrong (nothing was attempted). An error is one line on stderr; command
+  output goes to stdout; logs are JSON on stderr.
+- `serve` starts its services in a fixed order (ops server, scheduler,
+  retention, public server; the middle two only in the writer) and on SIGINT
+  or SIGTERM stops them in reverse order within 20 seconds, then closes the
+  state DB, releases the lock and flushes traces. If a service stops by
+  itself, or does not stop in time, the others are stopped and the exit code
+  is `1`. When another process holds the writer lock, `serve` logs that and
+  serves read-only (section 6).
+- `check` prints one line per check (`ok`, `FAIL` or `skip`, the last for a
+  check whose prerequisite failed) and exits `1` if any failed. It takes no
+  lock, opens the state DB query-only and may run next to `serve`. Free space
+  below `min_free` is a failure.
+- `refs-at` and `export` take `<repo>` as the web interface does (`owner/name`
+  or `owner/name~<id>`). They need only `GHM_DATA_DIR`, take no lock, create
+  nothing and may run next to `serve`. `refs-at` prints the snapshot's `refs`
+  file (section 4) and names the snapshot on stderr; for an expired snapshot
+  it still prints the map and says so, while `export` fails. `export` refuses
+  to write to a terminal.
+- `app-manifest [--org <name>] [--name <app>] [--out <dir>] [--listen <addr>]
+  [--github-url <url>] [--github-api-url <url>]` serves a page on a loopback
+  address (default `127.0.0.1:0`) whose single button posts the App manifest
+  to GitHub: a private App with `contents: read` and `metadata: read`, no
+  events and an inactive webhook. GitHub's redirect is accepted only with the
+  state this run generated; its code is exchanged for the App's ID and key,
+  written to `<out>/ghmirror-app-id` and `<out>/ghmirror-app.private-key.pem`
+  (mode 0600). Existing files are never overwritten: the command fails before
+  serving anything. It gives up after one hour.
 
 ## 10. Configuration
 
@@ -305,7 +341,12 @@ Value formats: durations are Go durations with an optional leading day count
 `GHM_MIN_FREE` is a percentage (`10%`) or a size (`5GiB`, `500MB`), `0`
 disabling the guard; globs are lower-cased and must have the form
 `owner/repo`; in YAML the two glob settings, and only those, may be lists. Every problem is
-reported at once, naming the variable.
+reported at once, naming the variable. Port `0` in a listen address lets the
+operating system choose; the bound address is logged.
+
+`refs-at`, `export` and `app-manifest` read only `GHM_DATA_DIR`,
+`GHM_LOG_LEVEL` and the two GitHub URLs: the other settings are neither
+required nor validated for them, though unknown names are still errors.
 
 ## 11. Packages
 
@@ -326,7 +367,7 @@ reported at once, naming the variable.
 | `internal/web` | HTML handlers and templates |
 | `internal/githttp` | Smart HTTP upload-pack |
 | `internal/cli` | Subcommands and `serve` wiring |
-| `internal/testing/*` | Fakes: GitHub API, upstream git over HTTP, OIDC provider |
+| `internal/testing/*` | Fakes: GitHub API, upstream git over HTTP, OIDC provider, App manifest flow |
 
 ## 12. Acceptance criteria
 
