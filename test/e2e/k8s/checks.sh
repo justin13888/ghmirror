@@ -248,6 +248,26 @@ check_public_server() {
   expect_metric 'ghmirror_upload_pack_requests_total{outcome="ok"}' '>=' 1
 }
 
+# The commands README.md has a Kubernetes user run in the pod, as written
+# there: only the repository and the example time are filled in.
+check_readme_commands() {
+  step "run the README's kubectl commands in the pod"
+  local at line count=0
+  at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  while IFS= read -r line; do
+    count=$((count + 1))
+    line="$(printf '%s' "$line" | sed -E -e 's|<owner>/<repo>|acme/app|g' -e "s|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z|$at|g")"
+    (cd "$work" && bash -c "$line" </dev/null >"readme-$count.out" 2>"readme-$count.log") ||
+      fail "the README's command failed: $line: $(cat "$work/readme-$count.log" "$work/readme-$count.out")"
+  done < <(grep -E '^kubectl -n ghmirror exec ghmirror-0 -- ghmirror ' README.md)
+  [ "$count" = 3 ] || fail "README.md has $count 'kubectl -n ghmirror exec ghmirror-0 -- ghmirror' commands, want check, refs-at and export"
+  grep -q 'mirror acme/app$' "$work/readme-1.out" || fail "'ghmirror check' in the pod does not list acme/app: $(cat "$work/readme-1.out")"
+  grep -q 'skip acme/secret-plans ' "$work/readme-1.out" || fail "'ghmirror check' in the pod does not say why acme/secret-plans is skipped"
+  grep -q "^$(mirror_rev 10) refs/heads/main$" "$work/readme-2.out" || fail "'ghmirror refs-at' in the pod: $(cat "$work/readme-2.out")"
+  git clone --quiet "$work/repo.bundle" "$work/from-bundle" || fail "the bundle 'ghmirror export' wrote in the pod does not clone"
+  [ "$(git -C "$work/from-bundle" rev-parse refs/remotes/origin/main)" = "$(mirror_rev 10)" ] || fail "the exported bundle is not at the mirror's main"
+}
+
 # collect_logs <dir>: everything worth reading after a failure.
 collect_logs() {
   local dir="$1" pod

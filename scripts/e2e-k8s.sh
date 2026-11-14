@@ -139,5 +139,6 @@ check_sigterm_through_init
 check_restart_keeps_data
 check_upgrade_through_flux
 check_public_server
+check_readme_commands
 
 step "all checks passed"

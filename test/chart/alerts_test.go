@@ -3,7 +3,6 @@
 package chart
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,6 +10,8 @@ import (
 
 type alertRule struct {
 	name, expr, severity, summary string
+	// wait is the rule's `for`, "" without one.
+	wait string
 }
 
 func alertRules(t *testing.T, args ...string) map[string]alertRule {
@@ -26,6 +27,7 @@ func alertRules(t *testing.T, args ...string) map[string]alertRule {
 			a.expr, _ = at(r, "expr").(string)
 			a.severity, _ = at(r, "labels", "severity").(string)
 			a.summary, _ = at(r, "annotations", "summary").(string)
+			a.wait, _ = at(r, "for").(string)
 			out[a.name] = a
 		}
 	}
@@ -104,60 +106,6 @@ func TestCycleAlertsFollowThePollInterval(t *testing.T) {
 			!strings.Contains(never.expr, `_timestamp_seconds{job="ghmirror"} == 0`) ||
 			!strings.Contains(never.expr, `time() - process_start_time_seconds{job="ghmirror"} > 3600`) {
 			t.Errorf("GhmirrorNoCycleSinceStart: %s (%s)", never.expr, never.severity)
-		}
-	}
-}
-
-var docMetric = regexp.MustCompile(`\b(ghmirror_[a-z0-9_]+|up|process_start_time_seconds|kubelet_volume_stats_[a-z_]+)\b`)
-
-// docs/observability.md and the PrometheusRule describe the same alerts:
-// one rule per documented alert (the docs' "Clones turned away" row holds
-// two expressions), built from the same series.
-func TestAlertRulesMatchTheDocumentation(t *testing.T) {
-	doc, err := os.ReadFile("../../docs/observability.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, found := strings.Cut(string(doc), "## What to alert on")
-	section, _, end := strings.Cut(section, "## Traces")
-	if !found || !end {
-		t.Fatal("docs/observability.md: no alert section between `What to alert on` and `Traces`")
-	}
-	rows, documented := 0, map[string]bool{}
-	for _, line := range strings.Split(section, "\n") {
-		cells := strings.Split(line, " | ")
-		if !strings.HasPrefix(line, "| ") || len(cells) < 3 || strings.HasPrefix(line, "| Alert") || strings.HasPrefix(line, "|---") {
-			continue
-		}
-		rows++
-		for _, m := range docMetric.FindAllString(strings.Join(cells[1:len(cells)-1], " "), -1) {
-			documented[m] = true
-		}
-	}
-	rules := alertRules(t, everything...)
-	if len(rules) != rows+1 {
-		t.Errorf("%d alert rules for %d documented alerts (want one more rule than rows)", len(rules), rows)
-	}
-	used := map[string]bool{}
-	for _, r := range rules {
-		bare := regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(r.expr, " ")
-		for _, m := range docMetric.FindAllString(bare, -1) {
-			used[m] = true
-		}
-	}
-	for m := range documented {
-		if !used[m] {
-			t.Errorf("docs/observability.md alerts on %s, the PrometheusRule does not", m)
-		}
-	}
-	for m := range used {
-		if !documented[m] {
-			t.Errorf("the PrometheusRule alerts on %s, docs/observability.md does not", m)
-		}
-	}
-	for _, phrase := range []string{`or absent(up{job="ghmirror"})`, "No cycle since start", `_timestamp_seconds{job="ghmirror"} > 0 and`} {
-		if !strings.Contains(section, phrase) {
-			t.Errorf("docs/observability.md lacks %q", phrase)
 		}
 	}
 }

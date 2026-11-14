@@ -98,6 +98,10 @@ run = "scripts/chart.sh package"
 description = "Push the packaged chart to CHART_REGISTRY (release step; CI only)"
 run = "scripts/chart.sh push"
 
+[tasks."acceptance:check"]
+description = "Every acceptance criterion of docs/spec/12-acceptance.md has a test named TestAcceptance_<ID>, and no such test lacks a criterion"
+run = "go test -count=1 -v -run TestAcceptanceCriteriaAndTestsAreTheSameSet ./test/acceptance/"
+
 [tasks.fuzz]
 description = "Run every fuzz target briefly (FUZZTIME, default 10s each)"
 run = "scripts/fuzz.sh"
@@ -146,6 +150,7 @@ depends = [
   "typos",
   "actions:lint",
   "shell:lint",
+  "acceptance:check",
   "cover",
   "e2e",
   "chart:lint",
