@@ -12,12 +12,13 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	_ "modernc.org/sqlite" // the pure-Go SQLite driver, registered as "sqlite"
+
+	"github.com/justin13888/ghmirror/internal/datadir"
 )
 
 //go:embed migrations/*.sql
@@ -40,12 +41,37 @@ const (
 type Store struct {
 	db       *sql.DB
 	readOnly bool
+	// lock is the writer lock a writable store was opened with.
+	lock *datadir.Lock
+	// scratch is the private directory holding the copy a read-only store
+	// reads when the database cannot be read in place; removed by Close.
+	scratch string
 }
 
-// Open opens (creating if needed) the database at path as the single writer
-// and applies pending migrations.
-func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := openDB(path, false)
+// Open opens (creating if needed) the state database of the data directory
+// the held single-writer lock protects, and applies pending migrations.
+// There is no other way to get a writable store: a process that did not get
+// the lock uses OpenReadOnly. The store keeps the lock alive, and refuses
+// writes with ErrReadOnly once the lock has been released.
+func Open(ctx context.Context, lock *datadir.Lock) (*Store, error) {
+	if lock == nil {
+		return nil, errors.New("state: a writable store needs the held writer lock; use OpenReadOnly without it")
+	}
+	if !lock.Held() {
+		return nil, errors.New("state: the writer lock has been released")
+	}
+	s, err := openWritable(ctx, lock.Layout().StateDB)
+	if err != nil {
+		return nil, err
+	}
+	s.lock = lock
+	return s, nil
+}
+
+// openWritable is Open without the lock, for this package's own tests of
+// the schema and the queries.
+func openWritable(ctx context.Context, path string) (*Store, error) {
+	db, err := openDB(path, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -57,42 +83,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return s, nil
 }
 
-// OpenReadOnly opens an existing database for a process that did not get
-// the writer lock. The file is opened read-only and is never changed; if the
-// schema is not the one this binary expects, it fails rather than guess.
-//
-// It works next to a live writer and on a database nobody has open, in a
-// directory this process can or cannot write to. The only thing it may
-// create is SQLite's own transient <path>-wal and <path>-shm pair, and only
-// when they are missing and the directory is writable; in a directory that
-// is not writable it creates nothing.
-func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("state: open read-only: %w", err)
-	}
-	db, err := openDB(path, true)
-	if err != nil {
-		return nil, err
-	}
-	s := &Store{db: db, readOnly: true}
-	migrations, err := loadMigrations()
-	if err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	got, err := s.SchemaVersion(ctx)
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("state: open read-only %s: %w", path, err)
-	}
-	if want := migrations[len(migrations)-1].version; got != want {
-		_ = db.Close()
-		return nil, fmt.Errorf("state: %s has schema version %d, this binary needs %d; the writer process migrates it", path, got, want)
-	}
-	return s, nil
-}
-
-func openDB(path string, readOnly bool) (*sql.DB, error) {
+// openDB opens the file. frozen (read-only opens only) reads it as a file
+// nothing else has open: no locking, no -wal, no -shm.
+func openDB(path string, readOnly, frozen bool) (*sql.DB, error) {
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout("+strconv.Itoa(busyTimeoutMillis)+")")
 	q.Add("_pragma", "foreign_keys(ON)")
@@ -101,7 +94,7 @@ func openDB(path string, readOnly bool) (*sql.DB, error) {
 		// Open the file itself read-only: the store must be unable to
 		// change it, not merely unwilling.
 		q.Set("mode", "ro")
-		if immutable(path) {
+		if frozen {
 			q.Set("immutable", "1")
 		}
 	} else {
@@ -120,33 +113,22 @@ func openDB(path string, readOnly bool) (*sql.DB, error) {
 	return db, nil
 }
 
-// immutable reports whether the database can only be read as a frozen
-// file. A WAL-mode database needs its -wal and -shm files even to be read;
-// SQLite creates them when they are missing, which it cannot do in a
-// directory this process may not write to (a read-only mount of a backup,
-// another user's volume). When neither file exists there, no writer has the
-// database open and none can appear, so reading the file without locking or
-// change detection is safe. In every other case the files exist or can be
-// created, and a concurrent writer is handled the normal way.
-func immutable(path string) bool {
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if _, err := os.Lstat(path + suffix); err == nil {
-			return false
-		}
-	}
-	return !writable(filepath.Dir(path))
-}
-
-// Close releases the database.
+// Close releases the database, and removes the private copy a read-only
+// store may have been opened from.
 func (s *Store) Close() error {
-	if err := s.db.Close(); err != nil {
+	err := s.db.Close()
+	if s.scratch != "" {
+		err = errors.Join(err, os.RemoveAll(s.scratch))
+	}
+	if err != nil {
 		return fmt.Errorf("state: close: %w", err)
 	}
 	return nil
 }
 
-// ReadOnly reports whether the store refuses writes.
-func (s *Store) ReadOnly() bool { return s.readOnly }
+// ReadOnly reports whether the store refuses writes: it was opened
+// read-only, or the writer lock it was opened with has been released.
+func (s *Store) ReadOnly() bool { return s.readOnly || (s.lock != nil && !s.lock.Held()) }
 
 // Ping checks that the database answers; readiness uses it.
 func (s *Store) Ping(ctx context.Context) error {
@@ -268,7 +250,7 @@ func setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 
 // tx runs fn in a write transaction.
 func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	if s.readOnly {
+	if s.ReadOnly() {
 		return ErrReadOnly
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

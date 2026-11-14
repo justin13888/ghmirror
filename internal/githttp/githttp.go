@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/gitx"
@@ -44,6 +45,11 @@ const (
 	// retryAfterSeconds is what a client over the concurrency limit is told.
 	retryAfterSeconds = "5"
 
+	// unsyncedRetryAfter is what a client asking for a repository whose
+	// first sync has not completed is told: a first fetch takes a while.
+	unsyncedRetryAfter = "60"
+	// UnsyncedBody is the whole answer to a request for such a repository.
+	UnsyncedBody = "this repository has not been mirrored yet: its first sync has not completed; try again later\n"
 	// ForbiddenBody is the whole answer to anything but upload-pack.
 	ForbiddenBody = "ghmirror is read-only: only clone and fetch (git-upload-pack over smart HTTP) are served\n"
 
@@ -127,6 +133,7 @@ func New(opts Options) (*Handler, error) {
 	if h.metrics == nil {
 		h.metrics = obs.NewMetrics()
 	}
+	h.metrics.UploadPackSlots.Set(float64(n))
 	return h, nil
 }
 
@@ -173,6 +180,14 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, route Route, has
 ) {
 	ctx := r.Context()
 	repo, err := h.open(ctx, route.Repo)
+	if errors.Is(err, errUnsynced) {
+		// An empty repository would clone "successfully": say it is not
+		// there yet instead, in a way git and CI retry loops understand.
+		h.metrics.UploadPack.WithLabelValues("unsynced").Inc()
+		w.Header().Set("Retry-After", unsyncedRetryAfter)
+		http.Error(w, strings.TrimSuffix(UnsyncedBody, "\n"), http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) || errors.Is(err, mirror.ErrNotExist) {
 			http.Error(w, "repository not found", http.StatusNotFound)
@@ -231,16 +246,35 @@ func (h *Handler) failed(w http.ResponseWriter, r *http.Request, repo *mirror.Re
 	}
 }
 
+// errUnsynced: the repository is known and syncable, and no sync of it has
+// completed yet.
+var errUnsynced = errors.New("githttp: the repository has not been mirrored yet")
+
 // open resolves a repository reference through the state DB and opens the
 // mirror by its numeric ID. The reference is only ever a query parameter.
+// A repository that is waiting for its first successful sync is
+// errUnsynced, whether or not that sync has created the mirror already.
 func (h *Handler) open(ctx context.Context, ref string) (*mirror.Repo, error) {
 	row, err := h.state.Resolve(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
+	awaited := row.LastSuccessAt.IsZero() && (row.Status == state.StatusPending || row.Status == state.StatusFailing)
 	repo, err := h.mirror.Open(row.ID)
+	if errors.Is(err, mirror.ErrNotExist) && awaited {
+		return nil, errUnsynced
+	}
 	if err != nil {
 		return nil, fmt.Errorf("githttp: open repository %d: %w", row.ID, err)
+	}
+	if awaited {
+		mirrored, err := repo.Mirrored(ctx, row.LastSuccessAt)
+		if err != nil {
+			return nil, fmt.Errorf("githttp: repository %d: %w", row.ID, err)
+		}
+		if !mirrored {
+			return nil, errUnsynced
+		}
 	}
 	return repo, nil
 }

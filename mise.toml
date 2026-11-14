@@ -99,7 +99,7 @@ description = "Push the packaged chart to CHART_REGISTRY (release step; CI only)
 run = "scripts/chart.sh push"
 
 [tasks."acceptance:check"]
-description = "Every acceptance criterion of docs/spec/12-acceptance.md has a test named TestAcceptance_<ID>, and no such test lacks a criterion"
+description = "Every acceptance criterion of docs/spec/12-acceptance.md has a test named TestAcceptance_<ID>, no such test lacks a criterion, and none skips itself unconditionally"
 run = "go test -count=1 -v -run TestAcceptanceCriteriaAndTestsAreTheSameSet ./test/acceptance/"
 
 [tasks.fuzz]

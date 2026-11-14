@@ -124,14 +124,18 @@ func (h *Handler) gitErr(w http.ResponseWriter, r *http.Request, what string, er
 	}
 }
 
-// noData explains a repository that is known but has nothing on disk.
+// noData explains a repository that is known but has nothing to show:
+// nothing on disk, or only what a first sync that has not succeeded left.
 func (h *Handler) noData(w http.ResponseWriter, r *http.Request, rc *repoCtx, status int) {
-	detail := "There is no data for this repository on disk."
+	heading, detail := "Nothing to browse", "There is no data for this repository on disk."
 	switch rc.row.Status {
 	case state.StatusPending:
-		detail = "This repository is known but has not been mirrored yet. It will appear after its first sync."
+		heading, detail = notMirroredYet, "This repository is known but has not been mirrored yet. It can be browsed and cloned after its first sync."
 	case state.StatusFailing:
-		detail = "The first sync of this repository has not succeeded yet."
+		heading, detail = notMirroredYet, "The first sync of this repository has not succeeded yet. It can be browsed and cloned once one has."
+		if rc.row.LastError != "" {
+			detail += " Last sync error: " + truncate(rc.row.LastError, maxErrorShown)
+		}
 	case state.StatusSkipped:
 		detail = "This repository is excluded by the mirror's filters and was never cloned."
 	case state.StatusExpired:
@@ -139,9 +143,13 @@ func (h *Handler) noData(w http.ResponseWriter, r *http.Request, rc *repoCtx, st
 	}
 	h.render(w, r, status, "message", page{
 		Title: rc.row.FullName, Repo: rc.head(),
-		Data: message{Heading: "Nothing to browse", Detail: detail},
+		Data: message{Heading: heading, Detail: detail},
 	})
 }
+
+// notMirroredYet heads the page of a repository that awaits its first
+// successful sync.
+const notMirroredYet = "Not mirrored yet"
 
 // timeView is a moment as the pages show it.
 type timeView struct {

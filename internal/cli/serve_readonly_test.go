@@ -43,7 +43,7 @@ func heldDataDir(t *testing.T, withState bool) (string, datadir.Layout, *datadir
 		}
 	})
 	if withState {
-		writer, err := state.Open(context.Background(), layout.StateDB)
+		writer, err := state.Open(context.Background(), lock)
 		if err != nil {
 			t.Fatal(err)
 		}

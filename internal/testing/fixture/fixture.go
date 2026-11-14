@@ -66,7 +66,7 @@ func New(tb testing.TB) *Env {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	e.State, err = state.Open(context.Background(), layout.StateDB)
+	e.State, err = state.Open(context.Background(), lock)
 	if err != nil {
 		tb.Fatal(err)
 	}

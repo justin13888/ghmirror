@@ -28,6 +28,9 @@ type listRow struct {
 	LastSync  timeView
 	LastError string
 	Size      string
+	// NotMirrored marks a repository that awaits its first successful
+	// sync, going by the state DB alone: the list starts no git.
+	NotMirrored bool
 }
 
 type listView struct {
@@ -70,6 +73,7 @@ func (h *Handler) listRows(repos []state.Repo) []listRow {
 			Name: repo.FullName, URL: newLinks(repo, shadowed).Home(), Status: repo.Status,
 			Private: repo.Private, Archived: repo.Archived, Fork: repo.Fork,
 			LastSync: h.when(repo.LastSyncAt), LastError: truncate(repo.LastError, maxErrorShown),
+			NotMirrored: repo.LastSuccessAt.IsZero() && (repo.Status == state.StatusPending || repo.Status == state.StatusFailing),
 		}
 		if repo.SizeBytes > 0 {
 			row.Size = humanSize(repo.SizeBytes)

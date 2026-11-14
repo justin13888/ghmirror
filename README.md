@@ -60,7 +60,8 @@ project:
   instead, put the client secret in a Secret under the key `client-secret`
   and set `oidc.clientSecret.existingSecret` to its name.)
 - Redirect URI `<publicUrl>/auth/callback`; no post-logout URI.
-- ghmirror requests the scopes `openid profile email`.
+- ghmirror requests the scopes `openid profile email`. Optional: **User Info
+  inside ID Token** saves the userinfo request it otherwise makes for the name.
 - `oidc.issuer` is your Zitadel instance URL, `oidc.clientId` the
   application's client ID.
 
@@ -168,7 +169,8 @@ podman compose up -d    # docker: docker compose up -d
 
 Open the public URL and sign in. The front page lists every repository with
 its sync state; **Status** shows the last sync cycle and anything failing.
-The first cycle starts at once; large repositories take a while to appear.
+The first cycle starts at once; until its first sync has finished a
+repository is listed as *not mirrored yet* and `git clone` of it answers 503.
 
 To clone, open **Clone credential** in the top bar and create one (valid 24
 hours). Git asks for a user name, which can be anything, and a password,
@@ -208,6 +210,9 @@ kubectl -n ghmirror exec ghmirror-0 -- ghmirror refs-at <owner>/<repo> 2026-01-3
 kubectl -n ghmirror exec ghmirror-0 -- ghmirror export <owner>/<repo> --at 2026-01-31T12:00:00Z > repo.bundle
 git clone repo.bundle
 ```
+
+A read-only restore works. Without `.ghmirror/state.db` name the repository
+by its GitHub ID, `'~<id>'`: its mirror is `repos/<id>.git`.
 
 ## Configuration
 

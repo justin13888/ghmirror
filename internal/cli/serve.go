@@ -192,6 +192,8 @@ func (a *App) serve(ctx context.Context, args []string) error {
 		Config: cfg, Logger: log, Clock: clock.System{}, Readiness: obs.NewReadiness(),
 		Metrics: obs.NewMetrics(), traceTimeout: a.traceTimeout,
 	}
+	// ...and so is whatever a library would print there by itself.
+	obs.CaptureLibraryLogs(log, c.Clock.Now)
 	c.Readiness.Register(StartupReadyCheck, c.startupCheck)
 	if err := c.Metrics.Err(); err != nil {
 		fail("startup failed", err)

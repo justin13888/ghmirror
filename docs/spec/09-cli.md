@@ -23,12 +23,18 @@ usage error. Errors are one line on stderr, output on stdout, logs JSON on stder
 - `check` prints one line per check (`ok`, `FAIL`, or `skip` when a
   prerequisite failed) and exits `1` if any failed, free space below `min_free`
   included. It takes no lock, opens the state DB read-only and may run next to `serve`.
-- `refs-at` and `export` take `<repo>` as the web interface does. They need
-  only `GHM_DATA_DIR`, take no lock, may run next to `serve`, and never
-  change the state DB or a repository; git's `HOME` and `TMPDIR` are a
-  scratch directory elsewhere. On a data directory they cannot write to (a
-  read-only mount of a backup) they create nothing; on a writable one SQLite
-  may create its transient `state.db-wal`/`-shm` files, and nothing else. A
+- `refs-at` and `export` take `<repo>` as the web interface does, or as
+  `~<id>` alone. They need only `GHM_DATA_DIR`, take no lock, may run next to
+  `serve`, and never change the state DB or a repository; git's `HOME` and
+  `TMPDIR` are a scratch directory elsewhere. On a data directory they cannot
+  write to (a read-only mount of a backup) they create nothing, whichever of
+  `state.db-wal`/`-shm` the backup holds: when the log cannot be read in place
+  (a `-wal` without its `-shm`) the state DB and its log are copied to a
+  private directory under the system's temporary directory, read there, and
+  removed. On a writable one SQLite may create its transient
+  `state.db-wal`/`-shm` files, which stay until the next writer opens the
+  DB, and nothing else. Without a state DB (section 6) a repository is named
+  by ID, `~<id>` or `owner/name~<id>`; a name alone is an error saying so. A
   time before the first snapshot, including any before 1970, is an error.
   `refs-at` prints the snapshot's `refs` file (section 4) and names the snapshot on
   stderr, also for an expired one, which `export` refuses, as it does a terminal.

@@ -39,7 +39,8 @@ and `chart:invariants`, all part of `check`.
 - Line coverage of `internal/` stays at or above 80%.
 - Every acceptance criterion in `docs/spec/12-acceptance.md` has a test named
   `TestAcceptance_<ID>`; `mise run acceptance:check` (part of `check`) fails
-  on a criterion without a test or a test without a criterion.
+  on a criterion without a test, a test without a criterion, or one that
+  skips itself unconditionally.
 - `README.md` is the user documentation and is executed:
   `TestAcceptance_ReadmeOnly` (`test/e2e`) runs its commands and settings
   against the fakes, `e2e:k8s` applies its Flux manifests, and

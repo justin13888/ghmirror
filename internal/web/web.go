@@ -272,8 +272,8 @@ func (h *Handler) acquire(w http.ResponseWriter, r *http.Request, slots chan str
 	return false
 }
 
-// repoCtx is a resolved repository: its state row, its mirror when there
-// is data on disk, and the links of its pages.
+// repoCtx is a resolved repository: its state row, its mirror when a sync
+// has put data on disk, and the links of its pages.
 type repoCtx struct {
 	row   state.Repo
 	repo  *mirror.Repo
@@ -299,11 +299,21 @@ func (h *Handler) load(w http.ResponseWriter, r *http.Request, ref string, rende
 	}
 	repo, err := h.mirror.Open(row.ID)
 	switch {
-	case err == nil:
-		rc.repo = repo
-	case !errors.Is(err, mirror.ErrNotExist):
+	case errors.Is(err, mirror.ErrNotExist):
+		return rc, true
+	case err != nil:
 		h.internal(w, r, "open repository", err)
 		return nil, false
+	}
+	// The directory of a first sync that has not succeeded is not a
+	// mirror yet: it would browse, and clone, as an empty repository.
+	mirrored, err := repo.Mirrored(r.Context(), row.LastSuccessAt)
+	if err != nil {
+		h.gitErr(w, r, "look for the snapshot log", err)
+		return nil, false
+	}
+	if mirrored {
+		rc.repo = repo
 	}
 	return rc, true
 }

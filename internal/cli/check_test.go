@@ -72,7 +72,7 @@ func TestCheckPasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = lock.Release() }()
-	st, err := state.Open(context.Background(), layout.StateDB)
+	st, err := state.Open(context.Background(), lock)
 	if err != nil {
 		t.Fatal(err)
 	}

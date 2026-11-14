@@ -23,6 +23,7 @@ import (
 	"github.com/justin13888/ghmirror/internal/testing/fakeoidc"
 	"github.com/justin13888/ghmirror/internal/testing/fakeupstream"
 	"github.com/justin13888/ghmirror/internal/testing/readme"
+	"github.com/justin13888/ghmirror/test/e2e/relay"
 	"github.com/justin13888/ghmirror/test/e2e/signin"
 )
 
@@ -50,7 +51,7 @@ type walk struct {
 	// data is the compose volume.
 	data string
 	// door is the address the service is published on; base its URL.
-	door *relay
+	door *relay.Relay
 	base string
 	// env is the environment of the running service; ops its ops address.
 	env  []string
@@ -85,7 +86,7 @@ func newWalk(t *testing.T) *walk {
 	t.Helper()
 	w := &walk{
 		t: t, gh: fakegithub.New(t, clock.System{}), up: fakeupstream.New(t), idp: fakeoidc.New(t), fm: fakemanifest.New(t),
-		dir: t.TempDir(), data: t.TempDir(), door: newRelay(t), nextID: 100,
+		dir: t.TempDir(), data: t.TempDir(), door: relay.New(t), nextID: 100,
 		expect: map[string]bool{}, upstream: map[string]*fakeupstream.Repo{}, installs: map[string]int64{}, tips: map[string]string{}, settings: map[string]string{},
 		fills: map[string]string{}, outputs: map[string]string{},
 	}

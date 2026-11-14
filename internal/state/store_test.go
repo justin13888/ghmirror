@@ -19,7 +19,7 @@ var (
 func open(t *testing.T) (*Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state.db")
-	s, err := Open(ctx, path)
+	s, err := openWritable(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestOpenMigratesAndUsesWAL(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	again, err := Open(ctx, path)
+	again, err := openWritable(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.Close()
-	if _, err := Open(ctx, path); err == nil {
+	if _, err := openWritable(ctx, path); err == nil {
 		t.Fatal("opened a database with a newer schema")
 	}
 	if _, err := OpenReadOnly(ctx, path); err == nil {
@@ -91,7 +91,7 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 
 func TestOpenErrors(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Open(ctx, filepath.Join(dir, "missing-dir", "state.db")); err == nil {
+	if _, err := openWritable(ctx, filepath.Join(dir, "missing-dir", "state.db")); err == nil {
 		t.Error("opened a database in a missing directory")
 	}
 	if _, err := OpenReadOnly(ctx, filepath.Join(dir, "state.db")); !errors.Is(err, os.ErrNotExist) {
@@ -101,7 +101,7 @@ func TestOpenErrors(t *testing.T) {
 	if err := os.WriteFile(garbage, []byte("this is not a database, not even close"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(ctx, garbage); err == nil {
+	if _, err := openWritable(ctx, garbage); err == nil {
 		t.Error("opened a file that is not a database")
 	}
 	if _, err := OpenReadOnly(ctx, garbage); err == nil {

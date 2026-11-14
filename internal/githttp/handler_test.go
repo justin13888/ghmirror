@@ -163,10 +163,11 @@ func TestInfoRefs(t *testing.T) {
 		}
 	}
 
-	// A repository that is known but was never cloned has nothing to serve.
+	// A repository that is known but was never cloned is not there yet
+	// (TestNeverSyncedRepositoryIsNotServed has the rest).
 	e.Add(2, "acme/pending")
 	resp, _ = do(t, http.MethodGet, e.url("acme/pending.git/info/refs?service=git-upload-pack"), nil)
-	if resp.StatusCode != http.StatusNotFound {
+	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("never-cloned repository: status %d", resp.StatusCode)
 	}
 }
@@ -248,6 +249,22 @@ func TestClientDisconnectKillsChild(t *testing.T) {
 	}
 	if n := testutil.ToFloat64(e.Metrics.UploadPack.WithLabelValues("canceled")); n != 1 {
 		t.Errorf("canceled counter = %v", n)
+	}
+}
+
+// The number of slots is exported, so that an alert on "every slot in use"
+// compares with what this process actually allows.
+func TestSlotCapacityIsExported(t *testing.T) {
+	e := newEnv(t, Options{})
+	if got := testutil.ToFloat64(e.Metrics.UploadPackSlots); got != 16 || DefaultMaxConcurrent != 16 {
+		t.Errorf("ghmirror_upload_pack_slots = %v by default, want %d (docs/spec/07-http.md says 16)", got, DefaultMaxConcurrent)
+	}
+}
+
+func TestConfiguredSlotCapacityIsExported(t *testing.T) {
+	e := newEnv(t, Options{MaxConcurrent: 3})
+	if got := testutil.ToFloat64(e.Metrics.UploadPackSlots); got != 3 {
+		t.Errorf("ghmirror_upload_pack_slots = %v with 3 slots", got)
 	}
 }
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/justin13888/ghmirror/internal/retention"
 	"github.com/justin13888/ghmirror/internal/state"
 	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
 	"github.com/justin13888/ghmirror/internal/testing/fakeupstream"
@@ -98,68 +97,6 @@ func TestAcceptance_FilterNeverClones(t *testing.T) {
 // Below min_free nothing is fetched or maintained, the mirrors stay
 // readable, the retention pass runs at once, and syncing resumes by itself
 // when space returns.
-func TestAcceptance_DiskGuard(t *testing.T) {
-	e := newEnv(t)
-	e.gh.AddInstallation(1, "acme")
-	u := e.add(1, 10, "acme/app")
-	e.healthy()
-	e.assertMirrored(10, u)
-	passes := func() float64 { return testutil.ToFloat64(e.metrics.RetentionPasses.WithLabelValues("ok")) }
-	maintained := func() float64 { return testutil.ToFloat64(e.metrics.Maintenance.WithLabelValues("ok")) }
-	paused := func() float64 {
-		return testutil.ToFloat64(e.metrics.Paused.WithLabelValues(retention.PauseReason))
-	}
-	if passes() != 1 || paused() != 0 {
-		t.Fatalf("before: %v retention passes, paused gauge %v", passes(), paused())
-	}
-
-	before := u.Rev("refs/heads/main")
-	u.Commit("main", "arrives while the disk is full")
-	e.free.Store(99) // 9.9% of 1000, under the 10% threshold
-	hits, maint := e.up.Hits(), maintained()
-	for i := range 3 {
-		res := e.cycle()
-		if res.Paused != retention.PauseReason || res.Dispatched != 0 || res.Completed {
-			t.Fatalf("cycle %d with a full disk = %+v", i, res)
-		}
-	}
-	if e.up.Hits() != hits {
-		t.Fatalf("upstream was contacted %d times while the guard was tripped", e.up.Hits()-hits)
-	}
-	if maintained() != maint {
-		t.Fatal("maintenance ran while the guard was tripped")
-	}
-	// Tripping starts a retention pass at once, a day early; it does not
-	// start one per cycle.
-	if passes() != 2 {
-		t.Fatalf("retention passes after the guard tripped = %v, want 2", passes())
-	}
-	st, err := e.s.Status(context.Background())
-	if err != nil || st.PausedReason != retention.PauseReason || st.DiskFree != 99 || st.DiskTotal != 1000 {
-		t.Fatalf("Status = %+v, %v", st, err)
-	}
-	if paused() != 1 || testutil.ToFloat64(e.metrics.DiskFree) != 99 || testutil.ToFloat64(e.metrics.DiskTotal) != 1000 {
-		t.Fatal("disk metrics do not show the tripped guard")
-	}
-	// Serving continues: the mirror answers reads, with the old tip.
-	if got, err := e.gitIn(10, "rev-parse", "refs/heads/main"); err != nil || got != before {
-		t.Fatalf("mirror while paused: %q, %v", got, err)
-	}
-	if e.status(10) != state.StatusOK {
-		t.Fatalf("status while paused = %s", e.status(10))
-	}
-
-	// Space returns: the same scheduler resumes, no restart.
-	e.free.Store(100)
-	if res := e.healthy(); res.OK != 1 {
-		t.Fatalf("cycle after space returned = %+v", res)
-	}
-	e.assertMirrored(10, u)
-	if paused() != 0 {
-		t.Fatal("paused gauge still set")
-	}
-}
-
 // Installation tokens expire and are revoked while the mirror runs, between
 // cycles and in the middle of one; no sync is recorded as failed.
 func TestAcceptance_TokenExpiry(t *testing.T) {

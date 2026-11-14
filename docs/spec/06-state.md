@@ -17,9 +17,9 @@ Migrations are embedded and applied at start. Only the process holding
 `<data>/.ghmirror/lock` syncs, maintains or prunes; a second process serves
 read-only: it opens the state DB file read-only (and refuses to start on a
 schema version it does not expect) and its repository store rejects every
-mutating operation. A writable repository store can only be built from the
-held lock, which it keeps alive; a store built without one is read-only, and
-one whose lock has been released becomes read-only. `serve` waits up to 60
+mutating operation. A writable repository store, and a writable state DB
+handle, can only be built from the held lock, which they keep alive; one built
+without it is read-only, and one whose lock has been released becomes read-only. `serve` waits up to 60
 seconds at startup for the lock (a predecessor may still be shutting down)
 before it settles for read-only mode. A read-only process reports
 `ghmirror_writer 0`, tries the lock every 30 seconds, and exits non-zero once

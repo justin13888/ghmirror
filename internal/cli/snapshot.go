@@ -9,6 +9,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/config"
@@ -24,10 +27,15 @@ import (
 // It works next to a running `serve` and on a directory it cannot write to,
 // and needs nothing but GHM_DATA_DIR. It never changes a repository or the
 // state DB; the one thing that can appear is SQLite's transient
-// state.db-wal/-shm pair, when it is missing and the directory is writable.
+// state.db-wal/-shm pair, when it is missing and the directory is writable
+// (state.OpenReadOnly says how every other case is read).
 type reader struct {
+	// state is nil when the data directory has no state DB (it was deleted
+	// or not backed up): repositories are then addressed by ID only.
 	state   *state.Store
 	mirrors *mirror.Store
+	// repos is the directory of the mirrors, for messages.
+	repos string
 	// scratch is HOME and TMPDIR of the git children, outside the data
 	// directory: a reader must work where it cannot write (a read-only
 	// mount of a backup, another user's volume) and leave nothing behind.
@@ -41,17 +49,21 @@ func (a *App) openReader(ctx context.Context) (*reader, error) {
 	}
 	// Paths, not Prepare: a reader creates nothing.
 	layout := datadir.Paths(cfg.DataDir)
-	if _, err := os.Stat(layout.StateDB); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+	r := &reader{repos: layout.Repos}
+	switch _, err := os.Stat(layout.StateDB); {
+	case err == nil:
+		if r.state, err = state.OpenReadOnly(ctx, layout.StateDB); err != nil {
+			return nil, err
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("data directory: %w", err)
+	default:
+		// No state DB. It holds no history (docs/spec/06-state.md): the
+		// repositories, if they are there, can still be read by ID.
+		if info, err := os.Stat(layout.Repos); err != nil || !info.IsDir() {
 			return nil, fmt.Errorf("%s is not a ghmirror data directory (no %s); set GHM_DATA_DIR", cfg.DataDir, layout.StateDB)
 		}
-		return nil, fmt.Errorf("data directory: %w", err)
 	}
-	st, err := state.OpenReadOnly(ctx, layout.StateDB)
-	if err != nil {
-		return nil, err
-	}
-	r := &reader{state: st}
 	if r.scratch, err = os.MkdirTemp("", "ghmirror-read-*"); err != nil {
 		r.close()
 		return nil, err
@@ -71,18 +83,22 @@ func (a *App) openReader(ctx context.Context) (*reader, error) {
 }
 
 func (r *reader) close() {
-	_ = r.state.Close()
+	if r.state != nil {
+		_ = r.state.Close()
+	}
 	if r.scratch != "" {
 		_ = os.RemoveAll(r.scratch)
 	}
 }
 
-// repo resolves a repository reference ("owner/name" or "owner/name~<id>")
-// the way the web interface does and opens its mirror.
+// repo resolves a repository reference and opens its mirror. The reference
+// is what the web interface takes ("owner/name" or "owner/name~<id>"), or
+// "~<id>" alone. Without a state DB only the ID of the last two is used.
 func (r *reader) repo(ctx context.Context, ref string) (state.Repo, *mirror.Repo, error) {
-	row, err := r.state.Resolve(ctx, ref)
+	unknown := fmt.Errorf("unknown repository %q", printable(ref))
+	row, err := r.resolve(ctx, ref)
 	if errors.Is(err, state.ErrNotFound) {
-		return state.Repo{}, nil, fmt.Errorf("unknown repository %q", printable(ref))
+		return state.Repo{}, nil, unknown
 	}
 	if err != nil {
 		return state.Repo{}, nil, err
@@ -95,6 +111,27 @@ func (r *reader) repo(ctx context.Context, ref string) (state.Repo, *mirror.Repo
 		return state.Repo{}, nil, err
 	}
 	return row, m, nil
+}
+
+func (r *reader) resolve(ctx context.Context, ref string) (state.Repo, error) {
+	name, idText, hasID := strings.Cut(ref, "~")
+	var id int64
+	if hasID {
+		var err error
+		if id, err = strconv.ParseInt(idText, 10, 64); err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText {
+			return state.Repo{}, state.ErrNotFound
+		}
+	}
+	switch {
+	case r.state == nil && !hasID:
+		return state.Repo{}, fmt.Errorf("this data directory has no state DB, so the name %q cannot be resolved: name the repository by its GitHub ID, as ~<id> (its mirror is %s), or start `ghmirror serve` on the directory once to rebuild the state DB",
+			printable(ref), filepath.Join(r.repos, "<id>.git"))
+	case r.state == nil:
+		return state.Repo{ID: id, FullName: "~" + idText, Status: "unknown"}, nil
+	case name == "" && hasID:
+		return r.state.GetRepo(ctx, id)
+	}
+	return r.state.Resolve(ctx, ref)
 }
 
 // snapshotError words the errors of the snapshot queries for a person.

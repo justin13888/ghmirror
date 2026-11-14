@@ -1,7 +1,7 @@
 # ghmirror with podman compose or docker compose: one service, one volume, no
 # database.
 #
-#   cp .env.example .env    # fill in the five required settings
+#   cp .env.example .env    # fill in the four required settings
 #   mkdir -p secrets        # put the GitHub App's private key in secrets/app.pem
 #   podman compose up -d    # or: docker compose up -d
 #

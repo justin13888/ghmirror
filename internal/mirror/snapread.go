@@ -93,6 +93,21 @@ func (r *Repo) logTipOID(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("resolve snapshot log: %w", err)
 }
 
+// Mirrored reports whether the repository holds what a completed sync
+// left: lastSuccess, the time the state DB has for its last successful sync,
+// is set, or there is a snapshot log. A repository that was created for a
+// first sync that has not succeeded yet is neither, and must not be served
+// as if upstream were empty. (One that is empty upstream has no log either,
+// since no ref was ever observed, but its sync is recorded; one whose state
+// row was lost has its log.)
+func (r *Repo) Mirrored(ctx context.Context, lastSuccess time.Time) (bool, error) {
+	if !lastSuccess.IsZero() {
+		return true, nil
+	}
+	tip, err := r.logTipOID(ctx)
+	return tip != "", err
+}
+
 // Snapshots lists the snapshot log, newest first, at most limit entries
 // (0: all). With a limit, git stops walking the log after that many
 // commits. Every entry is listed even when retention has removed its

@@ -3,8 +3,10 @@
 Part of the [ghmirror specification](../spec.md); "section N" refers to the
 file of that number in this directory.
 
-Each has a test named `TestAcceptance_<ID>`; `mise run acceptance:check`
-verifies the mapping.
+Each has at least one test named `TestAcceptance_<ID>` (several packages may
+each hold the part of a criterion they own); `mise run acceptance:check`
+verifies the mapping, and that none of these tests skips itself
+unconditionally.
 
 | ID | Criterion |
 |---|---|

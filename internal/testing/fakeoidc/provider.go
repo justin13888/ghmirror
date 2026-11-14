@@ -55,6 +55,15 @@ type Faults struct {
 	TokenError bool
 	// DiscoveryError makes the discovery document answer 500.
 	DiscoveryError bool
+	// OmitProfileClaims leaves name, preferred_username and email out of
+	// the ID token, as Zitadel does by default; userinfo still has them.
+	OmitProfileClaims bool
+	// UserinfoError makes the userinfo endpoint answer 500.
+	UserinfoError bool
+	// UserinfoWrongSubject makes userinfo describe another user.
+	UserinfoWrongSubject bool
+	// NoUserinfoEndpoint leaves userinfo_endpoint out of discovery.
+	NoUserinfoEndpoint bool
 }
 
 type grant struct {
@@ -79,6 +88,7 @@ type Provider struct {
 	now          func() time.Time
 	codes        map[string]grant
 	tokenHits    int
+	userinfoHits int
 }
 
 // New starts a provider that signs in a default user and demands no client
@@ -96,6 +106,7 @@ func New(tb testing.TB) *Provider {
 	mux.HandleFunc("/authorize", p.authorize)
 	mux.HandleFunc("/token", p.token)
 	mux.HandleFunc("/keys", p.keys)
+	mux.HandleFunc("/userinfo", p.userinfo)
 	p.srv = httptest.NewServer(mux)
 	p.URL = p.srv.URL
 	tb.Cleanup(p.srv.Close)
@@ -151,13 +162,13 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 
 func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
-	broken := p.faults.DiscoveryError
+	faults := p.faults
 	p.mu.Unlock()
-	if broken {
+	if faults.DiscoveryError {
 		http.Error(w, "discovery is down", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	doc := map[string]any{
 		"issuer":                                p.URL,
 		"authorization_endpoint":                p.URL + "/authorize",
 		"token_endpoint":                        p.URL + "/token",
@@ -166,6 +177,42 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
 		"code_challenge_methods_supported":      []string{"S256"},
+	}
+	if !faults.NoUserinfoEndpoint {
+		doc["userinfo_endpoint"] = p.URL + "/userinfo"
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+// accessToken is the only access token the provider issues.
+const accessToken = "fake-access-token"
+
+// UserinfoHits is how many requests reached the userinfo endpoint.
+func (p *Provider) UserinfoHits() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.userinfoHits
+}
+
+func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	p.userinfoHits++
+	faults, user := p.faults, p.user
+	p.mu.Unlock()
+	if faults.UserinfoError {
+		http.Error(w, "userinfo is down", http.StatusInternalServerError)
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer "+accessToken {
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		http.Error(w, "invalid token", http.StatusUnauthorized)
+		return
+	}
+	if faults.UserinfoWrongSubject {
+		user.Subject = "somebody-else"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sub": user.Subject, "name": user.Name, "preferred_username": user.PreferredUsername, "email": user.Email,
 	})
 }
 
@@ -284,6 +331,11 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		"preferred_username": user.PreferredUsername,
 		"email":              user.Email,
 	}
+	if faults.OmitProfileClaims {
+		delete(claims, "name")
+		delete(claims, "preferred_username")
+		delete(claims, "email")
+	}
 	if faults.WrongNonce {
 		claims["nonce"] = "not-the-nonce"
 	}
@@ -302,7 +354,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sign ID token", http.StatusInternalServerError)
 		return
 	}
-	resp := map[string]any{"access_token": "fake-access-token", "token_type": "Bearer", "expires_in": 300}
+	resp := map[string]any{"access_token": accessToken, "token_type": "Bearer", "expires_in": 300}
 	if !faults.OmitIDToken {
 		resp["id_token"] = idToken
 	}
