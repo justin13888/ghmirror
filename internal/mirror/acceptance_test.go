@@ -173,10 +173,18 @@ func TestAcceptance_MaintenanceKeepsTips(t *testing.T) {
 	u.DeleteRef("refs/tags/release")
 	e.sync(r, u)
 
+	// Maintenance must not be what decides that an object is garbage: two
+	// objects no ref reaches at all have to survive it as well.
+	loose, packed := e.unreachable(r, "acceptance")
 	objectsBefore := e.mustRun(r, "rev-list", "--objects", "--all")
 	for range 3 {
 		if err := r.Maintain(ctx); err != nil {
 			t.Fatal(err)
+		}
+	}
+	for _, oid := range []string{loose, packed} {
+		if !e.exists(r, oid) {
+			t.Errorf("maintenance removed the unreachable object %s: it deletes objects", oid)
 		}
 	}
 	// Every tip that was ever live is reachable only from archive refs now.
