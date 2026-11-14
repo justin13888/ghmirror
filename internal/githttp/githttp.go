@@ -72,19 +72,29 @@ type Options struct {
 	MaxConcurrent int
 	// MaxRequestBody overrides DefaultMaxRequestBody.
 	MaxRequestBody int64
-	Logger         *slog.Logger
-	Metrics        *obs.Metrics
+	// TmpDir holds request bodies too large for memory while they are
+	// received (<data>/.ghmirror/tmp); the system's when empty.
+	TmpDir string
+	// BodyStallTimeout and BodyTimeout override DefaultBodyStallTimeout
+	// and DefaultBodyTimeout.
+	BodyStallTimeout time.Duration
+	BodyTimeout      time.Duration
+	Logger           *slog.Logger
+	Metrics          *obs.Metrics
 }
 
 // Handler serves the git endpoints Match recognises.
 type Handler struct {
-	state   *state.Store
-	mirror  *mirror.Store
-	git     *gitx.Runner
-	sem     chan struct{}
-	maxBody int64
-	log     *slog.Logger
-	metrics *obs.Metrics
+	state       *state.Store
+	mirror      *mirror.Store
+	git         *gitx.Runner
+	sem         chan struct{}
+	maxBody     int64
+	tmpDir      string
+	bodyStall   time.Duration
+	bodyTimeout time.Duration
+	log         *slog.Logger
+	metrics     *obs.Metrics
 }
 
 // New validates the options and returns a Handler.
@@ -95,6 +105,13 @@ func New(opts Options) (*Handler, error) {
 	h := &Handler{
 		state: opts.State, mirror: opts.Mirror, git: opts.Git,
 		maxBody: opts.MaxRequestBody, log: opts.Logger, metrics: opts.Metrics,
+		tmpDir: opts.TmpDir, bodyStall: opts.BodyStallTimeout, bodyTimeout: opts.BodyTimeout,
+	}
+	if h.bodyStall <= 0 {
+		h.bodyStall = DefaultBodyStallTimeout
+	}
+	if h.bodyTimeout <= 0 {
+		h.bodyTimeout = DefaultBodyTimeout
 	}
 	n := opts.MaxConcurrent
 	if n <= 0 {
@@ -126,13 +143,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w, http.MethodGet)
 			return
 		}
-		h.serve(w, r, route, h.infoRefs)
+		h.serve(w, r, route, false, h.infoRefs)
 	case KindUploadPack:
 		if r.Method != http.MethodPost {
 			methodNotAllowed(w, http.MethodPost)
 			return
 		}
-		h.serve(w, r, route, h.uploadPack)
+		h.serve(w, r, route, true, h.uploadPack)
 	default:
 		http.NotFound(w, r)
 	}
@@ -149,9 +166,10 @@ func (h *Handler) Forbidden(w http.ResponseWriter) {
 	_, _ = io.WriteString(w, ForbiddenBody)
 }
 
-// serve resolves the repository, takes a concurrency slot and runs fn.
-func (h *Handler) serve(w http.ResponseWriter, r *http.Request, route Route,
-	fn func(http.ResponseWriter, *http.Request, *mirror.Repo) (int, error),
+// serve resolves the repository, receives the request body when there is
+// one, and only then takes a concurrency slot and runs fn.
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, route Route, hasBody bool,
+	fn func(http.ResponseWriter, *http.Request, *mirror.Repo, *spool) (int, error),
 ) {
 	ctx := r.Context()
 	repo, err := h.open(ctx, route.Repo)
@@ -163,6 +181,15 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, route Route,
 		h.log.ErrorContext(ctx, "git request: resolve repository", "error", err.Error())
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
+	}
+	var body *spool
+	if hasBody {
+		var status int
+		if body, status, err = h.prepare(w, r); err != nil {
+			h.failed(w, r, repo, status, err)
+			return
+		}
+		defer body.Close()
 	}
 	select {
 	case h.sem <- struct{}{}:
@@ -178,16 +205,24 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, route Route,
 		<-h.sem
 	}()
 
-	status, err := fn(w, r, repo)
-	switch {
-	case err == nil:
-		h.metrics.UploadPack.WithLabelValues("ok").Inc()
+	if status, err := fn(w, r, repo, body); err != nil {
+		h.failed(w, r, repo, status, err)
 		return
-	case ctx.Err() != nil:
+	}
+	h.metrics.UploadPack.WithLabelValues("ok").Inc()
+}
+
+// failed counts and logs a request that did not complete and, when the
+// response has not started (status is not 0), answers with the bare status
+// text. What git or the system said goes to the log only: it can name
+// paths and versions that are none of a client's business.
+func (h *Handler) failed(w http.ResponseWriter, r *http.Request, repo *mirror.Repo, status int, err error) {
+	ctx := r.Context()
+	if ctx.Err() != nil {
 		// The client went away; gitx has already killed the child.
 		h.metrics.UploadPack.WithLabelValues("canceled").Inc()
 		h.log.InfoContext(ctx, "git request canceled", "repo_id", repo.ID())
-	default:
+	} else {
 		h.metrics.UploadPack.WithLabelValues("error").Inc()
 		h.log.WarnContext(ctx, "git request failed", "repo_id", repo.ID(), "error", err.Error())
 	}

@@ -84,8 +84,14 @@ func TestUploadPackRequestBodies(t *testing.T) {
 		"wrong type":       {lsRefs(), map[string]string{"Content-Type": "text/plain"}, http.StatusUnsupportedMediaType},
 		"garbage":          {[]byte("zzzz"), v2, http.StatusInternalServerError},
 	} {
-		if resp, body := postAll(ctx, t, url, tc.body, tc.header); resp.StatusCode != tc.want {
+		resp, body := postAll(ctx, t, url, tc.body, tc.header)
+		if resp.StatusCode != tc.want {
 			t.Errorf("%s: status %d, want %d (%q)", name, resp.StatusCode, tc.want, body)
+		}
+		// Whatever went wrong, the client is told the status and nothing
+		// else: not what git printed, not where the repository lives.
+		if body != http.StatusText(tc.want)+"\n" || strings.Contains(body, e.Layout.Root) {
+			t.Errorf("%s: error body %q", name, body)
 		}
 	}
 }
@@ -184,10 +190,10 @@ func TestForbiddenServices(t *testing.T) {
 // With every slot taken the next request is turned away at once, and the
 // slot is free again when the first request ends.
 func TestConcurrencyLimit(t *testing.T) {
-	e := newEnv(t, Options{MaxConcurrent: 1, Git: fakeGit(t)})
+	git, release := fakeGit(t)
+	e := newEnv(t, Options{MaxConcurrent: 1, Git: git})
 	url := e.url("Acme/Widget.git/git-upload-pack")
-	pr, pw := io.Pipe()
-	first := post(context.Background(), t, url, pr, nil)
+	first := post(context.Background(), t, url, strings.NewReader("0000"), nil)
 	defer func() { _ = first.Body.Close() }()
 	started := make([]byte, len("started\n"))
 	if _, err := io.ReadFull(first.Body, started); err != nil || string(started) != "started\n" {
@@ -205,8 +211,9 @@ func TestConcurrencyLimit(t *testing.T) {
 		t.Errorf("busy counter = %v", n)
 	}
 
-	_ = pw.Close()
+	release()
 	readAll(t, first)
+	go release()
 	third, body := postAll(context.Background(), t, url, []byte("0000"), nil)
 	if third.StatusCode != http.StatusOK || body != "started\n" {
 		t.Fatalf("third request: %d %q", third.StatusCode, body)
@@ -215,7 +222,8 @@ func TestConcurrencyLimit(t *testing.T) {
 
 // A client that goes away takes its git child with it.
 func TestClientDisconnectKillsChild(t *testing.T) {
-	e := newEnv(t, Options{Git: fakeGit(t)})
+	git, _ := fakeGit(t)
+	e := newEnv(t, Options{Git: git})
 	done := make(chan struct{})
 	e.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
@@ -223,15 +231,13 @@ func TestClientDisconnectKillsChild(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	pr, pw := io.Pipe()
-	defer func() { _ = pw.Close() }()
-	resp := post(ctx, t, e.url("Acme/Widget.git/git-upload-pack"), pr, nil)
+	resp := post(ctx, t, e.url("Acme/Widget.git/git-upload-pack"), strings.NewReader("0000"), nil)
 	defer func() { _ = resp.Body.Close() }()
 	started := make([]byte, len("started\n"))
 	if _, err := io.ReadFull(resp.Body, started); err != nil {
 		t.Fatal(err)
 	}
-	cancel() // the child is still blocked reading the request body
+	cancel() // the child is still working
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):

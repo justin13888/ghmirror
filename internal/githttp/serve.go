@@ -6,15 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sync/atomic"
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/gitx"
 	"github.com/justin13888/ghmirror/internal/mirror"
 )
-
-// errBodyTooLarge is what the request body reader returns past the cap.
-var errBodyTooLarge = errors.New("githttp: request body exceeds the size cap")
 
 // uploadPackArgs builds the one git command this package runs. The
 // directory comes from the mirror store (a numeric ID under the data
@@ -38,7 +34,7 @@ func protocolEnv(r *http.Request) ([]string, int) {
 // infoRefs answers GET info/refs?service=git-upload-pack. The advertisement
 // is buffered: it is small next to a pack, and a failure can still become a
 // proper error status.
-func (h *Handler) infoRefs(w http.ResponseWriter, r *http.Request, repo *mirror.Repo) (int, error) {
+func (h *Handler) infoRefs(w http.ResponseWriter, r *http.Request, repo *mirror.Repo, _ *spool) (int, error) {
 	env, version := protocolEnv(r)
 	res, err := h.git.Run(r.Context(), gitx.Cmd{
 		Dir:       repo.Path(),
@@ -69,41 +65,81 @@ func pktLine(s string) string {
 	return fmt.Sprintf("%04x%s", len(s)+4, s)
 }
 
-// uploadPack answers POST git-upload-pack: the request body is the child's
-// stdin, its stdout is streamed back. The child is killed when the client
-// goes away (the request context ends) or the timeout passes.
-func (h *Handler) uploadPack(w http.ResponseWriter, r *http.Request, repo *mirror.Repo) (int, error) {
+// checkRequest validates the headers of an upload-pack POST.
+func checkRequest(r *http.Request) (gzipped bool, status int, err error) {
 	if r.Header.Get("Content-Type") != contentTypeRequest {
-		return http.StatusUnsupportedMediaType, errors.New("unexpected content type")
+		return false, http.StatusUnsupportedMediaType, errors.New("unexpected content type")
 	}
-	// The readers below are drained by gitx on another goroutine, which may
-	// outlive this call by a moment; the flag is the only state shared.
-	var tripped atomic.Bool
-	body := &cappedReader{r: r.Body, remaining: h.maxBody, tripped: &tripped}
-	var stdin io.Reader = body
 	switch r.Header.Get("Content-Encoding") {
 	case "", "identity":
+		return false, 0, nil
 	case "gzip", "x-gzip":
-		zr, err := gzip.NewReader(body)
-		if err != nil {
-			if tripped.Load() {
-				return http.StatusRequestEntityTooLarge, errBodyTooLarge
-			}
-			return http.StatusBadRequest, fmt.Errorf("gzip request body: %w", err)
-		}
-		stdin = &cappedReader{r: zr, remaining: h.maxBody * maxInflateRatio, tripped: &tripped}
-	default:
-		return http.StatusUnsupportedMediaType, errors.New("unsupported content encoding")
+		return true, 0, nil
 	}
+	return false, http.StatusUnsupportedMediaType, errors.New("unsupported content encoding")
+}
 
+// prepare receives and vets the request body of an upload-pack POST. It
+// runs before a concurrency slot is taken: a client that sends slowly, or
+// not at all, costs a connection and nothing else.
+func (h *Handler) prepare(w http.ResponseWriter, r *http.Request) (*spool, int, error) {
+	gzipped, status, err := checkRequest(r)
+	if err != nil {
+		return nil, status, err
+	}
+	body, err := h.receive(w, r)
+	switch {
+	case errors.Is(err, errBodyTooLarge):
+		return nil, http.StatusRequestEntityTooLarge, err
+	case errors.Is(err, errBodyTimeout):
+		return nil, http.StatusRequestTimeout, err
+	case err != nil:
+		return nil, http.StatusBadRequest, err
+	}
+	if gzipped {
+		// Inflate once to nowhere: a corrupt or exploding body is refused
+		// here, not discovered by git halfway through.
+		in, err := h.stdin(body, true)
+		if err == nil {
+			_, err = io.Copy(io.Discard, in)
+		}
+		if err != nil {
+			body.Close()
+			if errors.Is(err, errBodyTooLarge) {
+				return nil, http.StatusRequestEntityTooLarge, err
+			}
+			return nil, http.StatusBadRequest, fmt.Errorf("gzip request body: %w", err)
+		}
+	}
+	return body, 0, nil
+}
+
+// stdin is the received body as git reads it: inflated when it was sent
+// compressed, with the inflated size capped.
+func (h *Handler) stdin(body *spool, gzipped bool) (io.Reader, error) {
+	in, err := body.Reader()
+	if err != nil || !gzipped {
+		return in, err
+	}
+	zr, err := gzip.NewReader(in)
+	if err != nil {
+		return nil, err
+	}
+	return &cappedReader{r: zr, remaining: h.maxBody * maxInflateRatio}, nil
+}
+
+// uploadPack answers POST git-upload-pack: the received body is the
+// child's stdin, its stdout is streamed back. The child is killed when the
+// client goes away (the request context ends) or the timeout passes.
+func (h *Handler) uploadPack(w http.ResponseWriter, r *http.Request, repo *mirror.Repo, body *spool) (int, error) {
+	gzipped, _, _ := checkRequest(r)
+	stdin, err := h.stdin(body, gzipped)
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
 	env, _ := protocolEnv(r)
-	rc := http.NewResponseController(w)
-	// Let the response start while the request body is still open. Without
-	// this the HTTP/1 server drains the body before the first response
-	// byte, which stalls on a client that keeps its side open.
-	_ = rc.EnableFullDuplex() // unsupported (HTTP/2, test recorders): not needed there
-	out := &streamWriter{w: w, rc: rc}
-	_, err := h.git.Run(r.Context(), gitx.Cmd{
+	out := &streamWriter{w: w, rc: http.NewResponseController(w)}
+	_, err = h.git.Run(r.Context(), gitx.Cmd{
 		Dir:     repo.Path(),
 		Args:    uploadPackArgs(repo.Path(), false),
 		Config:  uploadPackConfig,
@@ -113,12 +149,6 @@ func (h *Handler) uploadPack(w http.ResponseWriter, r *http.Request, repo *mirro
 		Timeout: uploadPackTimeout,
 	})
 	switch {
-	case tripped.Load() && !out.started:
-		// Git saw a truncated request; whatever it made of that, the
-		// client is told why.
-		return http.StatusRequestEntityTooLarge, errBodyTooLarge
-	case tripped.Load():
-		return 0, errBodyTooLarge
 	case err == nil:
 		out.start() // an empty response is still a 200 with the result type
 		return 0, nil
@@ -126,28 +156,6 @@ func (h *Handler) uploadPack(w http.ResponseWriter, r *http.Request, repo *mirro
 		return 0, err // the status is long gone; the client sees a short read
 	}
 	return http.StatusInternalServerError, err
-}
-
-// cappedReader fails once more than remaining bytes have been read, so
-// neither a huge body nor a small one that inflates hugely reaches git in
-// full.
-type cappedReader struct {
-	r         io.Reader
-	remaining int64
-	tripped   *atomic.Bool
-}
-
-func (c *cappedReader) Read(p []byte) (int, error) {
-	if c.tripped.Load() {
-		return 0, errBodyTooLarge
-	}
-	n, err := c.r.Read(p)
-	c.remaining -= int64(n)
-	if c.remaining < 0 {
-		c.tripped.Store(true)
-		return 0, errBodyTooLarge
-	}
-	return n, err
 }
 
 // streamWriter sends the result headers with the first byte and flushes

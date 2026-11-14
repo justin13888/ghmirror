@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/justin13888/ghmirror/internal/gitx"
@@ -100,20 +101,34 @@ func (e *env) upstreamRefs() string {
 	return e.up.Git("for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags")
 }
 
-// fakeGit returns a runner whose "git" prints a line and then reads stdin
-// until it closes, standing in for an upload-pack that is still working.
-func fakeGit(t *testing.T) *gitx.Runner {
+// fakeGit returns a runner whose "git" prints a line and then blocks until
+// release is called once per child, standing in for an upload-pack that is
+// still working.
+func fakeGit(t *testing.T) (git *gitx.Runner, release func()) {
 	t.Helper()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "git")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho started\nexec cat >/dev/null\n"), 0o700); err != nil {
+	gate := filepath.Join(dir, "gate")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho started\nexec cat \"$HOME/gate\" >/dev/null\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(gate, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	git, err := gitx.New(gitx.Options{GitPath: script, Home: dir, TmpDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return git
+	// Opening a FIFO for writing blocks until the child has it open for
+	// reading; closing it ends the child's cat.
+	return git, func() {
+		f, err := os.OpenFile(gate, os.O_WRONLY, 0)
+		if err != nil {
+			t.Errorf("release fake git: %v", err)
+			return
+		}
+		_ = f.Close()
+	}
 }
 
 func post(ctx context.Context, t *testing.T, url string, body io.Reader, header map[string]string) *http.Response {
