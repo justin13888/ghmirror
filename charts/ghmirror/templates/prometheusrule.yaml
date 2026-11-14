@@ -51,6 +51,32 @@ spec:
         {{- include "ghmirror.alert" (list . "GhmirrorHistoryRewritten" "info" ""
           (printf "increase(ghmirror_sync_ref_changes_total{%s,kind=~\"force|delete\"}[1h]) > 50" $job)
           "Informational: upstream is rewriting or deleting a lot. The old tips are under refs/ghmirror/archive/ for the retention window.") | nindent 8 }}
+    - name: ghmirror.http
+      rules:
+        {{- include "ghmirror.alert" (list . "GhmirrorPublicPortFailing" "critical" "10m"
+          (printf "sum(rate(ghmirror_http_requests_total{%s,code=~\"5..\",code!=\"503\"}[10m])) / sum(rate(ghmirror_http_requests_total{%s}[10m])) > 0.05" $job $job)
+          "Pages or clones end in server errors; the ERROR and WARN log records name the route and the cause.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorReadersTurnedAway" "warning" "10m"
+          (printf "sum(rate(ghmirror_http_requests_total{%s,code=\"503\"}[10m])) > 0.1" $job)
+          "The page, download or bundle slots are full: someone is crawling the mirror, or git is slow (check the volume).") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorClonesTurnedAway" "warning" ""
+          (printf "increase(ghmirror_upload_pack_requests_total{%s,outcome=\"busy\"}[15m]) > 0" $job)
+          "Every upload-pack slot is in use; clones get 503 and retry. Usually CI fan-out; shallow or partial clones cost less.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorCloneSlotsSaturated" "warning" "15m"
+          (printf "ghmirror_upload_pack_in_flight{%s} >= 16" $job)
+          "Every upload-pack slot has been in use for 15 minutes; clones get 503 and retry.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorClonesFailing" "warning" "15m"
+          (printf "sum(rate(ghmirror_upload_pack_requests_total{%s,outcome=\"error\"}[15m])) / sum(rate(ghmirror_upload_pack_requests_total{%s}[15m])) > 0.2" $job $job)
+          "upload-pack fails for many requests: a damaged mirror, a full disk, or clients sending bad requests.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorAuthenticationFailuresSpiking" "warning" "10m"
+          (printf "sum(rate(ghmirror_auth_failures_total{%s,kind!=\"rate_limited\"}[10m])) > 1" $job)
+          "Someone is guessing, or an automation holds a clone credential past its 24 hours (kind=credential), or sign-in is broken at the identity provider (kind=callback).") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorFailuresBeingRateLimited" "info" ""
+          (printf "increase(ghmirror_auth_failures_total{%s,kind=\"rate_limited\"}[15m]) > 0" $job)
+          "One client keeps presenting bad credentials. Valid sessions and credentials are unaffected.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorRenderingFallingBack" "info" "15m"
+          (printf "sum(rate(ghmirror_render_fallbacks_total{%s}[15m])) > 0.2" $job)
+          "READMEs or files are shown as plain text: a repository has content the renderers choke on, or the two render slots are saturated. Cosmetic unless it persists.") | nindent 8 }}
     - name: ghmirror.storage
       rules:
         {{- include "ghmirror.alert" (list . "GhmirrorVolumeAbove80Percent" "warning" "15m"
