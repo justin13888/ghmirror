@@ -65,6 +65,8 @@ type Server struct {
 	stall     *stall
 	seq       int
 	counter   int
+	hits      int
+	redirect  string
 }
 
 // New starts a server that requires DefaultUsername / DefaultPassword. It is
@@ -132,11 +134,34 @@ func (s *Server) OnRequest(fn func(Request)) {
 	s.onRequest = fn
 }
 
+// RedirectTo makes the server answer every request with a redirect to the
+// same path under base (another server), as a hijacked or misconfigured
+// upstream would. An empty base turns it off.
+func (s *Server) RedirectTo(base string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.redirect = base
+}
+
+// Hits is the number of requests received, authenticated or not.
+func (s *Server) Hits() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hits
+}
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	user, pass, ok := r.BasicAuth()
 	s.mu.Lock()
+	s.hits++
 	if ok {
 		s.seen = append(s.seen, Credential{Username: user, Password: pass})
+	}
+	if s.redirect != "" {
+		target := s.redirect + r.URL.RequestURI()
+		s.mu.Unlock()
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect) //nolint:gosec // G710: redirecting is what this fake is for
+		return
 	}
 	authorised := ok && user == s.username && pass == s.password
 	s.mu.Unlock()

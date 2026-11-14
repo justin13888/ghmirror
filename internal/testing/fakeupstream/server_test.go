@@ -111,7 +111,7 @@ func TestServerServesRealGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	clone := filepath.Join(base, "clone.git")
-	creds := &gitx.Credentials{Username: DefaultUsername, Password: DefaultPassword}
+	creds := &gitx.Credentials{Username: DefaultUsername, Password: DefaultPassword, Origin: s.URL}
 	if _, err := git.Run(context.Background(), gitx.Cmd{
 		Args: []string{"clone", "--quiet", "--mirror", r.URL(), clone}, Creds: creds,
 	}); err != nil {
