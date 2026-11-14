@@ -25,7 +25,8 @@ Prometheus, served at `/metrics` on the ops port.
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never
-become label values.
+become label values. The `route` label is a route template from
+`docs/spec.md` section 7 (or `other`), never a request path.
 
 Things worth alerting on:
 
@@ -37,6 +38,11 @@ Things worth alerting on:
 - `ghmirror_sync_ref_changes_total{kind="force"}` or `{kind="delete"}`
   spiking: upstream history is being rewritten; the old tips are under
   `refs/ghmirror/archive/` for the retention window.
+- `ghmirror_auth_failures_total{kind="rate_limited"}` increasing: a client
+  keeps presenting bad credentials (often an automation holding a clone
+  credential past its 24 hours).
+- `ghmirror_upload_pack_requests_total{outcome="busy"}` increasing: clones
+  are being turned away at the concurrency limit.
 
 ## Traces
 
@@ -47,8 +53,10 @@ spans are recorded.
 | Span | Attributes |
 |---|---|
 | `git <command>` | `git.command`, `git.exit_code` |
+| `HTTP <method> <route>` | `http.request.method`, `http.route`, `http.response.status_code` |
 
-Spans never carry git arguments or output.
+Spans never carry git arguments or output. An HTTP span is named after the
+route template (`/{repo}/-/tree/{rev}/{path}`), never the path requested.
 
 ## Logs
 
@@ -56,3 +64,10 @@ JSON on stderr, one object per line (`log/slog`), at `GHM_LOG_LEVEL` and
 above. A record logged inside a span has `trace_id`; records about one
 repository have `repo_id`. Each git child is logged at `debug` with its
 subcommand, outcome, exit code and duration, never its arguments.
+
+Each request on the public port is logged at `info` as `http request` with
+`method`, `route` (the template), `status`, `duration_ms`, `bytes` and
+`subject` (the signed-in user's OIDC subject, empty when anonymous). Refused
+authentication is logged at `warn` with its kind and the client address.
+Paths, query strings, cookies, credentials and authorization codes are never
+logged.
