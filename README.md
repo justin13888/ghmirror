@@ -9,31 +9,24 @@ and what to alert on is in [docs/observability.md](docs/observability.md).
 
 ## Deploy
 
-ghmirror is one container with one volume and no database. It needs:
-
-- a **GitHub App** with read access to the repositories to mirror
-  (`ghmirror app-manifest` creates it and writes its ID and private key);
-- an **OpenID Connect client** at your identity provider, with the redirect
-  URI `<public URL>/auth/callback`;
-- a volume for `/data`, on a real filesystem with working file locks.
-
-Images are `ghcr.io/justin13888/ghmirror:vX.Y.Z` (also `X.Y` and `latest`),
-for `linux/amd64` and `linux/arm64`. Every setting is in
-[docs/spec/10-config.md](docs/spec/10-config.md).
+One container, one volume, no database. Images are
+`ghcr.io/justin13888/ghmirror:vX.Y.Z` (`linux/amd64`, `linux/arm64`); the
+settings are listed in [docs/spec/10-config.md](docs/spec/10-config.md).
 
 ### Kubernetes with Flux
 
-The chart is published as an OCI artifact at
-`oci://ghcr.io/justin13888/charts/ghmirror`. Create the namespace and the
-Secret holding the App's private key (the chart never creates Secrets):
+Create the namespace, the Secret with the GitHub App's private key, and a
+pull secret for ghcr.io (a token with `read:packages`):
 
 ```bash
 kubectl create namespace ghmirror
 kubectl -n ghmirror create secret generic ghmirror-github-app \
   --from-file=private-key.pem=ghmirror-app.private-key.pem
+kubectl -n ghmirror create secret docker-registry ghcr \
+  --docker-server=ghcr.io --docker-username=<github-user> --docker-password=<token>
 ```
 
-Then commit these two objects to the repository Flux reconciles:
+Commit these two objects to the repository Flux reconciles:
 
 <!-- flux-manifests:begin -->
 ```yaml
@@ -45,6 +38,8 @@ metadata:
 spec:
   interval: 1h
   url: oci://ghcr.io/justin13888/charts/ghmirror
+  secretRef:
+    name: ghcr
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
@@ -63,49 +58,47 @@ spec:
     name: ghmirror
   values:
     publicUrl: https://mirror.example.com
+    imagePullSecrets:
+      - name: ghcr
     github:
       appId: 123456
       privateKey:
         existingSecret: ghmirror-github-app
     oidc:
       issuer: https://id.example.com
-      clientId: ghmirror
+      clientId: "<client id>"
     persistence:
       size: 50Gi
 ```
 <!-- flux-manifests:end -->
 
-`mise run e2e:k8s` applies exactly this text to a real cluster, with only
-the registry, the image and the test endpoints patched.
+To expose it through a Gateway, add to `values` (or use `ingress.enabled`,
+`ingress.host`):
 
-- **Reaching it.** The chart creates a ClusterIP Service `ghmirror` (port
-  8080). Set `httpRoute.enabled` with `parentRefs` and `hostnames` for the
-  Gateway API, or `ingress.enabled` with `host`; or route to the Service
-  yourself. A clone is one long response: the HTTPRoute sets one-hour
-  timeouts, and an Ingress needs its controller's equivalent annotations.
-- **Confidential OIDC client.** Put the client secret in a Secret and set
-  `oidc.clientSecret.existingSecret` (key `client-secret`).
-- **Private registry.** While the packages are private, add a `secretRef`
-  to the OCIRepository and `imagePullSecrets` to the values.
-- **Monitoring.** `serviceMonitor.enabled` and `prometheusRule.enabled`
-  create the Prometheus Operator objects for the alerts in
-  [docs/observability.md](docs/observability.md). The unauthenticated ops
-  port (9090: `/healthz`, `/readyz`, `/metrics`) is on its own Service,
-  `ghmirror-ops`, which no route points at.
-- **Isolation.** `networkPolicy.enabled` allows DNS and TCP 443 out, the
-  mirror port in, and the ops port only from `networkPolicy.opsFrom`.
-- **One replica, always.** The StatefulSet runs a single pod on a
-  ReadWriteOnce volume; an update stops the old pod before starting the new
-  one. The volume outlives the release (`helm uninstall` keeps the
-  PersistentVolumeClaim `data-ghmirror-0`), and its size and StorageClass
-  cannot be changed through the chart after the first install: grow the
-  claim itself if the StorageClass allows expansion.
-- Every value is described in
-  [charts/ghmirror/values.yaml](charts/ghmirror/values.yaml); a missing
-  required value or an unknown one fails the render with a message.
+```yaml
+    httpRoute:
+      enabled: true
+      parentRefs:
+        - name: <gateway>
+          namespace: <gateway namespace>
+      hostnames: [mirror.example.com]
+```
 
-Without Flux: `helm install ghmirror oci://ghcr.io/justin13888/charts/ghmirror
---namespace ghmirror --values values.yaml` with the same values.
+The volume's size and StorageClass cannot be changed through the chart after
+the first install. Every value is described in
+[charts/ghmirror/values.yaml](charts/ghmirror/values.yaml); a missing or
+unknown one fails with a message.
+
+### Zitadel client
+
+- Application type **Web**; authentication method **PKCE**. With **Basic**
+  instead, put the client secret in a Secret (key `client-secret`) and set
+  `oidc.clientSecret.existingSecret`.
+- Redirect URI `<publicUrl>/auth/callback`; no post-logout URI is used.
+- Scopes requested: `openid profile email`.
+- `oidc.issuer` is your Zitadel instance URL, `oidc.clientId` the
+  application's client ID. Who may sign in is decided in Zitadel: every user
+  it signs in gets the same read-only access.
 
 ### Compose (podman or docker)
 
