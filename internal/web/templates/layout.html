@@ -1,0 +1,86 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>{{.Title}} · ghmirror</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+<a class="brand" href="/">ghmirror</a>
+<nav>
+<a href="/">Repositories</a>
+<a href="/-/status">Status</a>
+<a href="/auth/credential">Clone credential</a>
+</nav>
+{{with .Viewer}}<form class="user" method="post" action="/auth/logout">
+<span class="muted">{{.Name}}</span>
+<input type="hidden" name="csrf" value="{{.LogoutToken}}">
+<button type="submit">Sign out</button>
+</form>{{end}}
+</header>
+<main>
+{{with .Repo}}<div class="repohead">
+<h1><a href="{{.Links.Home}}">{{.Name}}</a></h1>
+<p class="badges">
+<span class="badge status-{{.Status}}">{{.Status}}</span>
+{{if .Private}}<span class="badge">private</span>{{end}}
+{{if .Archived}}<span class="badge">archived</span>{{end}}
+{{if .Fork}}<span class="badge">fork</span>{{end}}
+</p>
+{{if .HasData}}<nav class="tabs">
+<a href="{{.Links.Home}}"{{if eq $.Tab "code"}} class="active"{{end}}>Code</a>
+<a href="{{.Links.Commits ""}}"{{if eq $.Tab "commits"}} class="active"{{end}}>Commits</a>
+<a href="{{.Links.Refs}}"{{if eq $.Tab "refs"}} class="active"{{end}}>Branches and tags</a>
+<a href="{{.Links.History}}"{{if eq $.Tab "history"}} class="active"{{end}}>History</a>
+</nav>{{end}}
+</div>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>{{else}}<span class="muted">never</span>{{end}}{{end}}
+
+{{define "crumbs"}}<nav class="crumbs">{{range $i, $c := .}}{{if $i}}<span class="sep">/</span>{{end}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{end}}</nav>{{end}}
+
+{{define "entries"}}<table class="list files">
+<tbody>
+{{range .}}<tr>
+<td class="kind kind-{{.Kind}}">{{.Kind}}</td>
+<td class="name">{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
+<td class="num">{{.Size}}</td>
+</tr>
+{{else}}<tr><td class="muted">This directory is empty.</td></tr>
+{{end}}</tbody>
+</table>{{end}}
+
+{{define "readme"}}<section class="card readme">
+<h2><a href="{{.URL}}">{{.Name}}</a></h2>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>
+{{else if .HTML}}<div class="markdown">{{.HTML}}</div>
+{{else}}<pre class="plain">{{.Text}}</pre>{{end}}
+</section>{{end}}
+
+{{define "pager"}}{{if or .PrevURL .NextURL}}<nav class="pager">
+{{if .PrevURL}}<a href="{{.PrevURL}}" rel="prev">Newer</a>{{end}}
+<span class="muted">page {{.Page}}</span>
+{{if .NextURL}}<a href="{{.NextURL}}" rel="next">Older</a>{{end}}
+</nav>{{end}}{{end}}
+
+{{define "repolist"}}<table class="list repos">
+<thead><tr><th>Repository</th><th>Status</th><th>Last sync</th><th class="num">Size</th><th>Last error</th></tr></thead>
+<tbody>
+{{range .}}<tr>
+<td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if .Private}} <span class="badge">private</span>{{end}}{{if .Archived}} <span class="badge">archived</span>{{end}}{{if .Fork}} <span class="badge">fork</span>{{end}}</td>
+<td><span class="badge status-{{.Status}}">{{.Status}}</span></td>
+<td>{{template "time" .LastSync}}</td>
+<td class="num">{{.Size}}</td>
+<td class="err">{{.LastError}}</td>
+</tr>
+{{end}}</tbody>
+</table>{{end}}

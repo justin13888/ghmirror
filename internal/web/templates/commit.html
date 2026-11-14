@@ -1,0 +1,20 @@
+{{define "content"}}{{with .Data}}
+<section class="card commit">
+<h2>{{.Subject}}</h2>
+{{if .Body}}<pre class="message">{{.Body}}</pre>{{end}}
+<dl>
+<dt>Commit</dt><dd><code>{{.SHA}}</code> · <a href="{{.TreeURL}}">browse files</a></dd>
+<dt>Author</dt><dd>{{.Author}} <span class="muted">{{.Email}}</span> · {{template "time" .When}}</dd>
+{{if .Committer}}<dt>Committer</dt><dd>{{.Committer}} · {{template "time" .Committed}}</dd>{{end}}
+{{range .Parents}}<dt>Parent</dt><dd><a href="{{.URL}}"><code>{{short .SHA}}</code></a></dd>{{end}}
+</dl>
+</section>
+{{range .Files}}<section class="diff">
+<h3>{{.Name}}</h3>
+<pre>{{range .Lines}}<span class="{{.Class}}">{{.Text}}</span>
+{{end}}</pre>
+</section>
+{{else}}<p class="muted">No changes to show.</p>
+{{end}}
+{{if .Truncated}}<p class="notice">The diff is too large to show in full; it was cut here. Clone the repository to see all of it.</p>{{end}}
+{{end}}{{end}}

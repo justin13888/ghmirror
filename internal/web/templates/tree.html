@@ -1,0 +1,6 @@
+{{define "content"}}{{with .Data}}
+<p class="revline">At <strong>{{.Rev}}</strong> (<a href="{{.CommitURL}}"><code>{{short .SHA}}</code></a>) · <a href="{{.CommitsURL}}">commits</a></p>
+{{template "crumbs" .Crumbs}}
+{{template "entries" .Entries}}
+{{with .Readme}}{{template "readme" .}}{{end}}
+{{end}}{{end}}

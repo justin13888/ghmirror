@@ -1,0 +1,16 @@
+{{define "content"}}{{with .Data}}
+<h1>Sync status</h1>
+{{if .HasScheduler}}
+{{if .PausedReason}}<p class="error">Syncing is paused: {{.PausedReason}}</p>{{end}}
+<p>Last completed cycle: {{template "time" .LastCycle}}</p>
+{{else}}<p class="notice">This process does not sync (another one holds the writer lock). The figures below are what the writer last recorded.</p>{{end}}
+<h2>Repositories by status</h2>
+<table class="list counts">
+<tbody>
+{{range .Counts}}<tr><td><span class="badge status-{{.Status}}">{{.Status}}</span></td><td class="num">{{.Count}}</td></tr>
+{{else}}<tr><td class="muted">No repositories.</td></tr>
+{{end}}</tbody>
+</table>
+<h2>Failing repositories</h2>
+{{if .Failing}}{{template "repolist" .Failing}}{{else}}<p class="muted">None.</p>{{end}}
+{{end}}{{end}}
