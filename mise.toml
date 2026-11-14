@@ -32,6 +32,10 @@ postinstall = "hk install --mise"
 description = "Build the ghmirror binary into ./bin"
 run = "go build -trimpath -o bin/ghmirror ./cmd/ghmirror"
 
+[tasks.image]
+description = "Build the container image with podman or docker (IMAGE, VERSION, CONTAINER_ENGINE)"
+run = "scripts/image.sh"
+
 [tasks.fmt]
 description = "Format Go code"
 run = "golangci-lint fmt"
