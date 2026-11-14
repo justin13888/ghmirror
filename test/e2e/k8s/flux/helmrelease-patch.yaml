@@ -20,6 +20,10 @@ spec:
         existingSecret: ghmirror-oidc
     exclude: ["acme/secret-*"]
     pollInterval: 5s
+    # The volume is a directory on the node's disk, which on a CI runner is
+    # often more than 90% full: the default guard (10% free) would pause
+    # every sync.
+    minFree: 500MB
     persistence:
       size: 1Gi
     image:
