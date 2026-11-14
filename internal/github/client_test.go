@@ -184,7 +184,9 @@ func TestIncompleteListingIsAnError(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			e.c.http.Timeout = 300 * time.Millisecond
+			if tc.fault.Hang {
+				e.c.http.Timeout = 500 * time.Millisecond
+			}
 			e.fill(1, 1, 250)
 			e.gh.Inject(tc.fault)
 			repos, err := e.c.Repositories(context.Background(), 1)

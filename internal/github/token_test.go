@@ -238,7 +238,6 @@ func TestTokenFailureIsRememberedBriefly(t *testing.T) {
 // Nothing the client reports about itself contains a token or the JWT.
 func TestTokensStayOutOfLogsSpansAndErrors(t *testing.T) {
 	e := newEnv(t)
-	e.c.http.Timeout = 300 * time.Millisecond
 	e.fill(1, 1, 150)
 	ctx := context.Background()
 	var errs []string
@@ -254,6 +253,10 @@ func TestTokensStayOutOfLogsSpansAndErrors(t *testing.T) {
 		{Endpoint: fakegithub.Repositories, Hang: true}, {Endpoint: fakegithub.Repositories, Garbage: true},
 		{Endpoint: fakegithub.Repositories, Status: 401, Times: 2}, {Endpoint: fakegithub.Repositories, Status: 403},
 	} {
+		e.c.http.Timeout = 5 * time.Second
+		if f.Hang {
+			e.c.http.Timeout = 500 * time.Millisecond
+		}
 		e.gh.Inject(f)
 		_, err := e.c.Repositories(ctx, 1)
 		note(err)

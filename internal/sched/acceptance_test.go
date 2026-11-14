@@ -245,7 +245,11 @@ func TestAcceptance_ApiFailureNoOrphan(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, func(s *settings) {
 				s.include = []string{"acme/app-*"}
-				s.apiTimeout = 250 * time.Millisecond
+				if fault.Hang {
+					// The only cases that wait for real time: the client
+					// has to give up on a request that never answers.
+					s.apiTimeout = 500 * time.Millisecond
+				}
 			})
 			e.gh.AddInstallation(1, "acme")
 			// Two pages: 100 filtered repositories, then the mirrored ones.
