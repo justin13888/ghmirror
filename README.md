@@ -1,22 +1,79 @@
 # ghmirror
 
-Read-only GitHub mirror: continuously mirrors every repository a GitHub App can
-read, keeps history upstream has discarded, and serves it over HTTP as a web
-browser and `git clone`.
+A read-only mirror of your GitHub repositories that you host yourself. It
+keeps a continuously updated copy of every repository a GitHub App can read,
+keeps what upstream later force-pushes or deletes, and serves all of it
+behind your own sign-in.
 
-The design is in [docs/spec.md](docs/spec.md); what it reports about itself
-and what to alert on is in [docs/observability.md](docs/observability.md).
+- Mirrors everything the App can read, every 2 minutes; new repositories
+  appear by themselves.
+- History upstream discarded (force-pushes, deleted branches and tags) is
+  kept for 365 days by default and can be browsed as snapshots.
+- A read-only web browser and `git clone` over HTTPS, behind your OIDC
+  provider. Nothing to install on clients.
+- One container, one volume, SQLite inside it. No other service.
+- Prometheus metrics, OpenTelemetry traces and ready-made alerts.
 
-## Deploy
+Setup is five steps: create a GitHub App, install it, create an OIDC client,
+run ghmirror, sign in.
 
-One container, one volume, no database. Images are
-`ghcr.io/justin13888/ghmirror:vX.Y.Z` (`linux/amd64`, `linux/arm64`); the
-settings are listed in [docs/spec/10-config.md](docs/spec/10-config.md).
+## 1. Create the GitHub App
+
+This creates an App that can only read, and saves its ID and private key in
+the current directory (`ghmirror-app-id`, `ghmirror-app.private-key.pem`):
+
+```bash
+podman login ghcr.io -u <github-user>    # password: a token with read:packages
+podman run --rm --network host --user 0 -v "$PWD:/out:Z" \
+  ghcr.io/justin13888/ghmirror:latest app-manifest --out /out
+```
+
+Open the URL it prints in a browser on the same machine and confirm on
+GitHub. Add `--org <name>` to create the App in an organization. `--network
+host` is required: the command listens on loopback only, which a published
+port cannot reach. With docker use `--user "$(id -u)"` instead of `--user 0`.
+
+Or by hand (Settings → Developer settings → GitHub Apps → New GitHub App):
+turn Webhook **Active** off, set these, then generate a private key.
+
+| Repository permission | Access |
+|---|---|
+| Contents | Read-only |
+| Metadata | Read-only |
+
+## 2. Install the App
+
+Open the install link the command printed (or **Install App** on the App's
+settings page) and select all repositories or only some: ghmirror mirrors
+exactly what the App can read. The App is private, so GitHub installs it
+only on the account that owns it. To mirror other accounts or organizations
+with the same mirror, make the App public (its settings → Advanced) and set
+`include` ([Configuration](#configuration)) to your owners, because anyone
+can then install it.
+
+## 3. Create the OIDC client
+
+Any OpenID Connect provider works. In Zitadel, add an application to a
+project:
+
+- Application type **Web**, authentication method **PKCE**. (With **Basic**
+  instead, put the client secret in a Secret under the key `client-secret`
+  and set `oidc.clientSecret.existingSecret` to its name.)
+- Redirect URI `<publicUrl>/auth/callback`; no post-logout URI.
+- ghmirror requests the scopes `openid profile email`.
+- `oidc.issuer` is your Zitadel instance URL, `oidc.clientId` the
+  application's client ID.
+
+Who may sign in is decided in Zitadel alone: every user it signs in can read
+everything mirrored. To limit it to users you grant the project, turn on the
+project's **Check authorization on Authentication**.
+
+## 4. Run it
 
 ### Kubernetes with Flux
 
-Create the namespace, the Secret with the GitHub App's private key, and a
-pull secret for ghcr.io (a token with `read:packages`):
+Create the namespace, the Secret with the App's private key, and a pull
+secret for ghcr.io (a token with `read:packages`):
 
 ```bash
 kubectl create namespace ghmirror
@@ -26,7 +83,8 @@ kubectl -n ghmirror create secret docker-registry ghcr \
   --docker-server=ghcr.io --docker-username=<github-user> --docker-password=<token>
 ```
 
-Commit these two objects to the repository Flux reconciles:
+Commit these two objects to the repository Flux reconciles (`appId` is the
+number in `ghmirror-app-id`):
 
 <!-- flux-manifests:begin -->
 ```yaml
@@ -72,8 +130,13 @@ spec:
 ```
 <!-- flux-manifests:end -->
 
-To expose it through a Gateway, add to `values` (or use `ingress.enabled`,
-`ingress.host`):
+`kubectl -n ghmirror get helmrelease,pod` shows the release and `ghmirror-0`
+ready within a few minutes. Flux then follows new `0.x` releases by itself;
+set `semver` to one version to upgrade when you choose.
+
+To expose it through your Gateway, add to `values`. The Gateway terminates
+TLS for the host in `publicUrl`, and its listener must allow routes from the
+`ghmirror` namespace:
 
 ```yaml
     httpRoute:
@@ -85,60 +148,132 @@ To expose it through a Gateway, add to `values` (or use `ingress.enabled`,
 ```
 
 The volume's size and StorageClass cannot be changed through the chart after
-the first install. Every value is described in
-[charts/ghmirror/values.yaml](charts/ghmirror/values.yaml); a missing or
-unknown one fails with a message.
-
-### Zitadel client
-
-- Application type **Web**; authentication method **PKCE**. With **Basic**
-  instead, put the client secret in a Secret (key `client-secret`) and set
-  `oidc.clientSecret.existingSecret`.
-- Redirect URI `<publicUrl>/auth/callback`; no post-logout URI is used.
-- Scopes requested: `openid profile email`.
-- `oidc.issuer` is your Zitadel instance URL, `oidc.clientId` the
-  application's client ID. Who may sign in is decided in Zitadel: every user
-  it signs in gets the same read-only access.
+the first install: choose them now (see [Storage](#storage-and-retention)).
+A missing or misspelled value fails the release with a message saying which.
 
 ### Compose (podman or docker)
 
+In a checkout of this repository, behind a reverse proxy that terminates TLS
+for `GHM_PUBLIC_URL` and forwards to `127.0.0.1:8080`:
+
 ```bash
-cp .env.example .env     # fill in the required settings
-mkdir -p secrets         # put the App's private key in secrets/app.pem
-podman unshare chown 65532:65532 secrets/app.pem   # docker: sudo chown ...
-podman compose up -d     # or: docker compose up -d
+cp .env.example .env    # set GHM_APP_ID, GHM_PUBLIC_URL, GHM_OIDC_ISSUER, GHM_OIDC_CLIENT_ID
+mkdir -p secrets
+cp ghmirror-app.private-key.pem secrets/app.pem
+podman unshare chown 65532:65532 secrets/app.pem    # docker: sudo chown 65532:65532 secrets/app.pem
+podman compose up -d    # docker: docker compose up -d
 ```
 
-[compose.yaml](compose.yaml) runs the image with a read-only root
-filesystem, one named volume and a health check, and binds both ports to
-loopback: put a TLS-terminating reverse proxy in front of port 8080.
+## 5. Use it
+
+Open the public URL and sign in. The front page lists every repository with
+its sync state; **Status** shows the last sync cycle and anything failing.
+The first cycle starts at once; large repositories take a while to appear.
+
+To clone, open **Clone credential** in the top bar and create one (valid 24
+hours). Git asks for a user name, which can be anything, and a password,
+which is the credential:
+
+```bash
+git clone https://mirror.example.com/<owner>/<repo>.git
+```
+
+To see what would be mirrored and why a repository is skipped, without
+waiting for a cycle (compose: `podman compose exec ghmirror ghmirror check`):
+
+```bash
+kubectl -n ghmirror exec ghmirror-0 -- ghmirror check
+```
+
+## 6. Recover something
+
+A branch or tag was force-pushed or deleted: open the repository's
+**History** tab. The entry for that change names the archived ref and shows
+the command that fetches it:
+
+```bash
+git fetch https://mirror.example.com/<owner>/<repo>.git refs/ghmirror/archive/<timestamp>/heads/<branch>:refs/heads/recovered
+```
+
+The whole repository as it was at some time: in **History** open a snapshot
+and choose **Download a bundle of this snapshot**, or ask for any time at
+`https://mirror.example.com/<owner>/<repo>/-/bundle?at=2026-01-31T12:00:00Z`.
+A bundle is one file that `git clone` accepts in place of a URL.
+
+When the web interface is not available, the same from the pod (or, with
+only `GHM_DATA_DIR` set, from a restored copy of the volume):
+
+```bash
+kubectl -n ghmirror exec ghmirror-0 -- ghmirror refs-at <owner>/<repo> 2026-01-31T12:00:00Z
+kubectl -n ghmirror exec ghmirror-0 -- ghmirror export <owner>/<repo> --at 2026-01-31T12:00:00Z > repo.bundle
+git clone repo.bundle
+```
+
+## Configuration
+
+Under `values` of the HelmRelease. Everything else has a comment in
+[values.yaml](charts/ghmirror/values.yaml).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `include` | `*/*` | `owner/repo` globs to mirror (`*` stays within a name; case is ignored) |
+| `exclude` | none | Globs never to mirror; wins over `include` |
+| `skipArchived` | `false` | Do not mirror archived repositories |
+| `skipForks` | `false` | Do not mirror forks |
+| `pollInterval` | `2m` | Time between sync cycles |
+| `retention` | `365d` | How long discarded history is kept; `forever` keeps it all |
+| `minFree` | `10%` | Syncing pauses below this much free space (or a size: `5GiB`) |
+| `persistence.size` | `50Gi` | Size of the volume |
+| `persistence.storageClass` | cluster default | StorageClass of the volume |
+| `otlp.endpoint` | none | Send traces here (OTLP/HTTP), e.g. `http://otel-collector:4318` |
+
+```yaml
+    include: ["my-org/*", "me/dotfiles"]
+    exclude: ["my-org/scratch-*"]
+    skipArchived: true
+```
+
+With compose the same settings are `GHM_*` variables in `.env`;
+[.env.example](.env.example) lists them with their defaults.
+
+## Storage and retention
+
+- Everything lives in the one volume: the repositories and a small SQLite
+  file. Size it for the sum of your repositories plus what gets rewritten.
+- History that is still upstream is never removed. Discarded history expires
+  after `retention`, and so does a repository that was deleted, excluded or
+  taken from the App for that long.
+- Below `minFree` free space syncing pauses and reading continues; it
+  resumes by itself once there is room.
+- Grow the volume by resizing the claim, if your StorageClass allows
+  expansion (leave `persistence.size` as it is):
+  `kubectl -n ghmirror patch pvc data-ghmirror-0 --type merge -p '{"spec":{"resources":{"requests":{"storage":"100Gi"}}}}'`
+- Back up by snapshotting the volume (claim `data-ghmirror-0`; with compose
+  the volume `ghmirror_data`). Nothing else holds state.
+
+## Monitoring
+
+With the Prometheus Operator, set `serviceMonitor.enabled: true` and
+`prometheusRule.enabled: true` for scraping and the alerts. Otherwise scrape
+`/metrics` on the `ghmirror-ops` Service, port 9090 (unauthenticated; never
+expose it). [docs/observability.md](docs/observability.md) lists every
+metric and alert, and what to do about each.
+
+## Limits
+
+- Git data only. Not mirrored: [wikis](https://github.com/justin13888/ghmirror/issues/14),
+  [LFS objects](https://github.com/justin13888/ghmirror/issues/15) (clones get
+  the pointer files), [issues, pull requests and releases](https://github.com/justin13888/ghmirror/issues/17).
+- GitHub only: [no other hosts](https://github.com/justin13888/ghmirror/issues/16).
+- One replica. The chart enforces it; a second would only serve read-only.
+- The volume must be block storage with working file locks, not NFS.
+- Read-only: nothing can be pushed to the mirror.
 
 ## Development
 
-Install [mise](https://mise.jdx.dev), then:
-
-```bash
-mise install          # pinned toolchain and git hooks
-mise run check        # format, lint, tests, coverage, chart checks: the CI gate
-mise run image        # build the container image (podman or docker)
-mise run e2e          # the real binary against fake GitHub and git servers
-mise run e2e:dex      # OIDC sign-in against a real Dex in a container
-mise run e2e:k8s      # image + chart + Flux on a throwaway k3d cluster
-```
-
-`e2e:k8s` needs docker, or rootless podman with its docker-compatible socket
-and the `cpuset` cgroup controller delegated to your user (k3s does not start
-without it); CI runs it on every pull request.
-
-## Releases
-
-Releases are cut by merging the release pull request that release-please
-keeps open: it bumps the chart, writes the changelog and tags `vX.Y.Z`, and
-the same workflow run publishes the multi-arch image and the chart to
-ghcr.io. Nothing is ever tagged by hand. That pull request is opened with
-the workflow's own token, which GitHub does not run CI for: close and reopen
-it once to run the checks before merging (or add a `RELEASE_PLEASE_TOKEN`
-secret holding a token of a GitHub App or user, and CI runs by itself).
+Install [mise](https://mise.jdx.dev), then `mise install` (pinned tools and
+git hooks) and `mise run check` (the whole gate CI runs). `AGENTS.md` has the
+conventions and `docs/spec.md` the design.
 
 ## License
 
