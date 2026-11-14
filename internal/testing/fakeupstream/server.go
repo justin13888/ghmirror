@@ -66,6 +66,7 @@ type Server struct {
 	seq       int
 	counter   int
 	hits      int
+	paths     []string
 	redirect  string
 
 	authenticator func(username, password, path string) bool
@@ -156,6 +157,14 @@ func (s *Server) RedirectTo(base string) {
 	s.redirect = base
 }
 
+// Paths returns the URL path of every request received, authenticated or
+// not: everything any client ever asked this server about.
+func (s *Server) Paths() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.paths...)
+}
+
 // Hits is the number of requests received, authenticated or not.
 func (s *Server) Hits() int {
 	s.mu.Lock()
@@ -167,6 +176,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	user, pass, ok := r.BasicAuth()
 	s.mu.Lock()
 	s.hits++
+	s.paths = append(s.paths, r.URL.Path)
 	if ok {
 		s.seen = append(s.seen, Credential{Username: user, Password: pass})
 	}
