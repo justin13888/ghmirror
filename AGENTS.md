@@ -2,7 +2,7 @@
 
 Read-only GitHub mirror: one Go binary that mirrors every repository a GitHub
 App can read, keeps superseded history for a retention window, and serves the
-mirrors over HTTP (HTML browser and `git clone`). `docs/spec.md` is the
+mirrors over HTTP (HTML browser and `git clone`). `docs/spec.md` and `docs/spec/` are the
 contract; read it before changing behaviour, and change it in the same commit
 when behaviour changes.
 
@@ -29,7 +29,7 @@ mise run fuzz    # every fuzz target briefly
 - Tests need no external infrastructure: use the fakes and `t.TempDir()`.
   Drive time through an injected clock, never `time.Sleep` for correctness.
 - Line coverage of `internal/` stays at or above 80%.
-- Every acceptance criterion in `docs/spec.md` section 12 has a test named
+- Every acceptance criterion in `docs/spec/12-acceptance.md` has a test named
   `TestAcceptance_<ID>`.
 - Handle every error; wrap with `%w` and context. No `panic` outside `main`
   and tests.

@@ -133,13 +133,27 @@ func (r *Repo) snapshots(ctx context.Context, limit int, filter ...string) ([]Sn
 	return snaps, refMaps, nil
 }
 
+// maxGitTime is the last second of the year 9999, the latest time RefsAt
+// passes to git.
+const maxGitTime = 253402300799
+
 // RefsAt returns the live ref map as it was at time t: the map of the
 // newest snapshot dated at or before t, with that snapshot. Git walks the
 // log from its tip only as far as that snapshot.
 func (r *Repo) RefsAt(ctx context.Context, t time.Time) (RefMap, Snapshot, error) {
+	// Git's date parser takes "@<seconds> +0000" only for a non-negative
+	// number it can represent; anything else it silently reads as "now",
+	// which would answer with the newest snapshot. No snapshot predates
+	// 1970, and none postdates maxGitTime.
+	unix := t.Unix()
+	if unix < 0 {
+		return RefMap{}, Snapshot{}, ErrBeforeFirstSnapshot
+	}
+	unix = min(unix, maxGitTime)
 	// Commit dates strictly increase along the log, so the first commit
-	// git finds at or before t is the newest such.
-	snaps, refMaps, err := r.snapshots(ctx, 1, "--before=@"+strconv.FormatInt(t.Unix(), 10)+" +0000")
+	// git finds at or before t is the newest such. Snapshot times are whole
+	// seconds, so truncating t loses nothing.
+	snaps, refMaps, err := r.snapshots(ctx, 1, "--before=@"+strconv.FormatInt(unix, 10)+" +0000")
 	if err != nil {
 		return RefMap{}, Snapshot{}, fmt.Errorf("mirror: repository %d: %w", r.id, err)
 	}

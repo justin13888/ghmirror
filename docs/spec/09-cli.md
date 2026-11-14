@@ -1,0 +1,44 @@
+# 9. CLI
+
+Part of the [ghmirror specification](../spec.md); "section N" refers to the
+file of that number in this directory.
+
+`ghmirror serve` (default), `check` (validate config, App auth, OIDC discovery
+and data dir; print what would be mirrored and skipped), `refs-at <repo>
+<RFC3339>`, `export <repo> --at <RFC3339>` (bundle to stdout), `app-manifest`
+(create the GitHub App through a localhost callback; writes the App ID and
+key), `version`, `help [command]`. Exit codes: `0` success, `1` failure, `2`
+usage error. Errors are one line on stderr, output on stdout, logs JSON on stderr.
+
+- `serve` opens the ops port, takes the writer lock (section 6), opens the
+  state DB, runs startup recovery (writer only), then starts the scheduler
+  and retention (writer only) and the public server. On SIGINT or SIGTERM it
+  stops them in reverse order within 20 seconds, flushes traces (2 seconds at
+  most; a failure is a logged warning only), closes the state DB and releases
+  the lock. A signal during startup abandons the startup cleanly; a second
+  signal kills the process at once. A service that stops by itself stops the
+  others and the exit code is `1`. If a service does not stop in time the
+  exit code is `1` and the lock is kept until the process is gone: nothing
+  else may become the writer while this process might still be writing.
+- `check` prints one line per check (`ok`, `FAIL`, or `skip` when a
+  prerequisite failed) and exits `1` if any failed, free space below `min_free`
+  included. It takes no lock, opens the state DB read-only and may run next to `serve`.
+- `refs-at` and `export` take `<repo>` as the web interface does. They need
+  only `GHM_DATA_DIR`, take no lock, may run next to `serve`, and never
+  change the state DB or a repository; git's `HOME` and `TMPDIR` are a
+  scratch directory elsewhere. On a data directory they cannot write to (a
+  read-only mount of a backup) they create nothing; on a writable one SQLite
+  may create its transient `state.db-wal`/`-shm` files, and nothing else. A
+  time before the first snapshot, including any before 1970, is an error.
+  `refs-at` prints the snapshot's `refs` file (section 4) and names the snapshot on
+  stderr, also for an expired one, which `export` refuses, as it does a terminal.
+- `app-manifest [--org <name>] [--name <app>] [--out <dir>] [--listen <addr>]
+  [--github-url <url>] [--github-api-url <url>]` serves, on a loopback
+  address, a page whose single button posts the App manifest to GitHub: a
+  private App with `contents: read` and `metadata: read`, no events, an
+  inactive webhook. The page's path contains a random token only the terminal
+  shows (`/` is `404`). GitHub's redirect is accepted only as a `GET` with
+  this run's state; its code is exchanged once for the App's ID and key,
+  written to `<out>/ghmirror-app-id` and `<out>/ghmirror-app.private-key.pem`
+  (mode 0600). Existing files are never overwritten: the command fails before
+  serving anything, and the write refuses a file that appeared since. It gives up after one hour.

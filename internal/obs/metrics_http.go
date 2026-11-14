@@ -34,12 +34,6 @@ func (m *Metrics) registerHTTP() {
 		"Refused authentication attempts by kind (callback, credential, session, csrf, rate_limited).", "kind")
 }
 
-func (m *Metrics) gauge(name, help string) prometheus.Gauge {
-	g := prometheus.NewGauge(prometheus.GaugeOpts{Name: name, Help: help})
-	m.register(g, name, help, "gauge", nil)
-	return g
-}
-
 // touchHTTP gives every HTTP metric a sample, for the catalog test.
 func (m *Metrics) touchHTTP() {
 	m.HTTPRequests.WithLabelValues("/", "200").Inc()

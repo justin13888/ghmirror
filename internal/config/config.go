@@ -1,5 +1,5 @@
 // Package config loads and validates ghmirror's configuration from the
-// environment and an optional YAML file (docs/spec.md section 10).
+// environment and an optional YAML file (docs/spec/10-config.md).
 package config
 
 import (
@@ -94,8 +94,11 @@ type key struct {
 	// list marks the comma-separated settings, which YAML may give as a
 	// sequence.
 	list bool
-	def  string
-	set  func(c *Config, v string) error
+	// local marks the settings the commands that only read a data
+	// directory or talk to GitHub's manifest flow need (ScopeLocal).
+	local bool
+	def   string
+	set   func(c *Config, v string) error
 }
 
 func (k key) env() string { return EnvPrefix + strings.ToUpper(k.name) }
@@ -108,7 +111,7 @@ var keys = []key{
 	{name: "oidc_issuer", required: true, set: func(c *Config, v string) (err error) { c.OIDCIssuer, err = parseURL(v); return }},
 	{name: "oidc_client_id", required: true, set: func(c *Config, v string) error { c.OIDCClientID = v; return nil }},
 	{name: "oidc_client_secret_file", set: func(c *Config, v string) error { c.OIDCClientSecretFile = v; return nil }},
-	{name: "data_dir", def: "/data", set: func(c *Config, v string) (err error) { c.DataDir, err = parseDir(v); return }},
+	{name: "data_dir", local: true, def: "/data", set: func(c *Config, v string) (err error) { c.DataDir, err = parseDir(v); return }},
 	{name: "include", list: true, def: "*/*", set: func(c *Config, v string) (err error) { c.Include, err = parseGlobs(v); return }},
 	{name: "exclude", list: true, set: func(c *Config, v string) (err error) { c.Exclude, err = parseGlobs(v); return }},
 	{name: "skip_archived", def: "false", set: func(c *Config, v string) (err error) { c.SkipArchived, err = parseBool(v); return }},
@@ -120,9 +123,9 @@ var keys = []key{
 	{name: "http_addr", def: ":8080", set: func(c *Config, v string) (err error) { c.HTTPAddr, err = parseAddr(v); return }},
 	{name: "ops_addr", def: ":9090", set: func(c *Config, v string) (err error) { c.OpsAddr, err = parseAddr(v); return }},
 	{name: "healthcheck_ping_url", set: func(c *Config, v string) (err error) { c.HealthcheckPingURL, err = parseURL(v); return }},
-	{name: "log_level", def: "info", set: func(c *Config, v string) (err error) { c.LogLevel, err = parseLevel(v); return }},
-	{name: "github_url", def: "https://github.com", set: func(c *Config, v string) (err error) { c.GitHubURL, err = parseURL(v); return }},
-	{name: "github_api_url", def: "https://api.github.com", set: func(c *Config, v string) (err error) { c.GitHubAPIURL, err = parseURL(v); return }},
+	{name: "log_level", local: true, def: "info", set: func(c *Config, v string) (err error) { c.LogLevel, err = parseLevel(v); return }},
+	{name: "github_url", local: true, def: "https://github.com", set: func(c *Config, v string) (err error) { c.GitHubURL, err = parseURL(v); return }},
+	{name: "github_api_url", local: true, def: "https://api.github.com", set: func(c *Config, v string) (err error) { c.GitHubAPIURL, err = parseURL(v); return }},
 }
 
 // Load reads the configuration of this process: os.Environ, plus the YAML
@@ -131,9 +134,30 @@ func Load() (*Config, error) {
 	return LoadFrom(os.Environ(), os.ReadFile)
 }
 
+// Scope selects how much of the configuration a command needs.
+type Scope int
+
+const (
+	// ScopeServe is the whole configuration, with every required setting
+	// present: what `serve` and `check` need.
+	ScopeServe Scope = iota
+	// ScopeLocal is the part a command needs that never contacts GitHub as
+	// the App nor serves users (`refs-at`, `export`, `app-manifest`): the
+	// data directory, the log level and the GitHub URLs. Every other
+	// setting is neither required nor validated and stays at its zero
+	// value; unknown names are still errors.
+	ScopeLocal
+)
+
 // LoadFrom is Load with the environment ("KEY=value" strings) and the file
 // reader injected.
 func LoadFrom(environ []string, readFile func(string) ([]byte, error)) (*Config, error) {
+	return LoadScope(ScopeServe, environ, readFile)
+}
+
+// LoadScope is LoadFrom for a command that needs only part of the
+// configuration.
+func LoadScope(scope Scope, environ []string, readFile func(string) ([]byte, error)) (*Config, error) {
 	env, err := ghmEnv(environ)
 	if err != nil {
 		return nil, err
@@ -149,7 +173,7 @@ func LoadFrom(environ []string, readFile func(string) ([]byte, error)) (*Config,
 			return nil, fmt.Errorf("config: %s (%s): %w", fileEnv, path, err)
 		}
 	}
-	return build(env, file, path)
+	return build(scope, env, file, path)
 }
 
 // ghmEnv picks the GHM_* variables and rejects the ones that are not
@@ -181,10 +205,13 @@ func ghmEnv(environ []string) (map[string]string, error) {
 
 // build merges environment over file over defaults and validates every key,
 // reporting all problems at once.
-func build(env, file map[string]string, path string) (*Config, error) {
+func build(scope Scope, env, file map[string]string, path string) (*Config, error) {
 	c := &Config{}
 	var errs []error
 	for _, k := range keys {
+		if scope == ScopeLocal && !k.local {
+			continue
+		}
 		value, source := k.def, ""
 		if v, ok := file[k.name]; ok {
 			value, source = v, fmt.Sprintf("%s (%s in %s)", k.env(), k.name, path)

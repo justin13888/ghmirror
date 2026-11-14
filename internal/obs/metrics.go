@@ -42,6 +42,12 @@ type Metrics struct {
 	Maintenance *prometheus.CounterVec
 
 	HTTPMetrics
+	// Writer is 1 in the process that holds the single-writer lock and 0
+	// in one that serves read-only (cli).
+	Writer prometheus.Gauge
+
+	// SyncMetrics are defined in metrics_sync.go.
+	SyncMetrics
 }
 
 // NewMetrics creates a fresh registry with every ghmirror metric registered.
@@ -65,6 +71,9 @@ func NewMetrics() *Metrics {
 	m.Maintenance = m.counterVec("ghmirror_maintenance_runs_total",
 		"Repository maintenance runs by outcome (ok, error).", "outcome")
 	m.registerHTTP()
+	m.Writer = m.gauge("ghmirror_writer",
+		"Whether this process holds the single-writer lock and mirrors (1) or serves read-only (0).")
+	m.registerSync()
 	return m
 }
 
@@ -102,6 +111,12 @@ func (m *Metrics) counter(name, help string) prometheus.Counter {
 	c := prometheus.NewCounter(prometheus.CounterOpts{Name: name, Help: help})
 	m.register(c, name, help, "counter", nil)
 	return c
+}
+
+func (m *Metrics) gauge(name, help string) prometheus.Gauge {
+	g := prometheus.NewGauge(prometheus.GaugeOpts{Name: name, Help: help})
+	m.register(g, name, help, "gauge", nil)
+	return g
 }
 
 func (m *Metrics) counterVec(name, help string, labels ...string) *prometheus.CounterVec {

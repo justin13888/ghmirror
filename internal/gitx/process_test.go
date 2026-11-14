@@ -95,14 +95,19 @@ wait`)})
 
 // Cancellation asks politely first: git removes its lock files when it gets
 // SIGTERM, and cannot when it gets SIGKILL.
+//
+// The script uses builtins only once it has announced itself. A child forked
+// around that moment (a background sleep, say) can receive the group's
+// SIGTERM between fork and exec, while it still has the shell's trap, and
+// lose it; it then lives on holding the output pipe, and Run rightly waits
+// the whole WaitDelay for it.
 func TestCancelSendsSIGTERMFirst(t *testing.T) {
 	dir := t.TempDir()
 	started, cleaned := filepath.Join(dir, "started"), filepath.Join(dir, "cleaned")
 	r := runner(t, Options{WaitDelay: 10 * time.Second, GitPath: script(t, `
 trap 'echo bye > "`+cleaned+`"; exit 0' TERM
-sleep 300 &
 echo hi > "`+started+`"
-wait`)})
+while :; do :; done`)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
