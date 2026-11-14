@@ -1,0 +1,11 @@
+{{define "content"}}{{with .Data}}
+<h1>Repositories</h1>
+<form class="search" method="get" action="/">
+<input type="search" name="q" value="{{.Query}}" placeholder="Search by name" aria-label="Search repositories" maxlength="200">
+<button type="submit">Search</button>
+</form>
+{{if .Rows}}{{template "repolist" .Rows}}
+{{if .Truncated}}<p class="notice">Showing the first {{len .Rows}} of {{.Total}} repositories. Search to narrow the list.</p>{{end}}
+{{else if .Query}}<p class="notice">No repository matches that search.</p>
+{{else}}<p class="notice">No repositories are mirrored yet.</p>{{end}}
+{{end}}{{end}}

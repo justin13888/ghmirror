@@ -1,0 +1,16 @@
+{{define "content"}}{{range .Data.Lists}}
+<h2>{{.Title}}</h2>
+{{if .Rows}}<table class="list refs">
+<tbody>
+{{range .Rows}}<tr>
+<td class="name">{{if .TreeURL}}<a href="{{.TreeURL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
+<td class="sha"><code>{{short .SHA}}</code></td>
+<td>{{.Subject}}</td>
+<td>{{template "time" .When}}</td>
+<td>{{if .LogURL}}<a href="{{.LogURL}}">commits</a>{{end}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+{{if .Truncated}}<p class="notice">Only the newest {{len .Rows}} are listed.</p>{{end}}
+{{else}}<p class="muted">None.</p>{{end}}
+{{end}}{{end}}

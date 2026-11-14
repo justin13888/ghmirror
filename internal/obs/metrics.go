@@ -40,6 +40,8 @@ type Metrics struct {
 	RecoveredFiles *prometheus.CounterVec
 	// Maintenance counts maintenance runs by outcome (mirror).
 	Maintenance *prometheus.CounterVec
+
+	HTTPMetrics
 	// Writer is 1 in the process that holds the single-writer lock and 0
 	// in one that serves read-only (cli).
 	Writer prometheus.Gauge
@@ -68,6 +70,7 @@ func NewMetrics() *Metrics {
 		"Stale files removed by crash recovery, by kind (lock, tmp, repo_tmp).", "kind")
 	m.Maintenance = m.counterVec("ghmirror_maintenance_runs_total",
 		"Repository maintenance runs by outcome (ok, error).", "outcome")
+	m.registerHTTP()
 	m.Writer = m.gauge("ghmirror_writer",
 		"Whether this process holds the single-writer lock and mirrors (1) or serves read-only (0).")
 	m.registerSync()

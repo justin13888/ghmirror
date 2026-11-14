@@ -1,0 +1,10 @@
+{{define "content"}}{{with .Data}}
+<p class="revline">At <strong>{{.Rev}}</strong> · <a href="{{.CommitsURL}}">commits</a></p>
+{{template "crumbs" .Crumbs}}
+<section class="file">
+<h2>{{.Name}} <span class="muted">{{.Size}}</span> <a class="action" href="{{.RawURL}}">Raw</a></h2>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>
+{{else if .SymlinkTo}}<p class="notice">Symbolic link to <code>{{.SymlinkTo}}</code></p>
+{{else}}<div class="code">{{.Code}}</div>{{end}}
+</section>
+{{end}}{{end}}

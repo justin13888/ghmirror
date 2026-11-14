@@ -41,8 +41,7 @@ func TestCheckPasses(t *testing.T) {
 		"git":      {"ok", "git "},
 		"state db": {"ok", "not created yet"},
 		CheckApp:   {"ok", "app 4242 authenticated; 0 installation(s), 0 suspended; 0 repositories would be mirrored, 0 skipped"},
-		// Filled in by the integration; until then visibly not checked.
-		CheckOIDC: {"skip", "not part of this build"},
+		CheckOIDC:  {"ok", "issuer http://127.0.0.1:"},
 	}
 	for name, w := range want {
 		if status, detail := reportLine(t, out, name); status != w[0] || !strings.HasPrefix(detail, w[1]) {
@@ -52,7 +51,7 @@ func TestCheckPasses(t *testing.T) {
 	if _, detail := reportLine(t, out, "data dir"); !regexp.MustCompile(`; \d[\d.]* [KMGTPE]?i?B free of \d[\d.]* [KMGTPE]?i?B \(\d+\.\d%\), minimum none \(disk guard disabled\)$`).MatchString(detail) {
 		t.Errorf("data dir line has no free-space readout: %q", detail)
 	}
-	if !strings.HasSuffix(out, "\n5 ok, 0 failed, 1 skipped\n") {
+	if !strings.HasSuffix(out, "\n6 ok, 0 failed, 0 skipped\n") {
 		t.Errorf("summary:\n%s", out)
 	}
 	// It leaves no probe file behind and takes no lock.
@@ -115,11 +114,11 @@ func TestCheckFailures(t *testing.T) {
 		{"configuration", []string{"GHM_DATA_DIR=" + t.TempDir(), "GHM_WORKERS=0"}, "config",
 			"config: GHM_APP_ID is required; ", []string{"data dir", "state db"}, "1 ok, 1 failed, 4 skipped"},
 		{"data directory under a file", checkEnviron(t, filepath.Join(file, "data")), "data dir",
-			"datadir: create ", []string{"state db"}, "3 ok, 1 failed, 2 skipped"},
+			"datadir: create ", []string{"state db"}, "4 ok, 1 failed, 1 skipped"},
 		{"disk below the minimum", checkEnviron(t, t.TempDir(), "GHM_MIN_FREE=9000000TB"), "data dir",
-			"", nil, "4 ok, 1 failed, 1 skipped"},
+			"", nil, "5 ok, 1 failed, 0 skipped"},
 		{"corrupt state DB", checkEnviron(t, corrupt), "state db",
-			"state: ", nil, "4 ok, 1 failed, 1 skipped"},
+			"state: ", nil, "5 ok, 1 failed, 0 skipped"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

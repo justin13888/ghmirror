@@ -1,0 +1,297 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/justin13888/ghmirror/internal/testing/fixture"
+)
+
+// hostileReadmes are inputs on which the markdown parser's running time
+// grows with the square of their length: seconds of CPU at 64 KiB.
+var hostileReadmes = map[string]string{
+	"quote run":       strings.Repeat(">", 60<<10),
+	"spaced quotes":   strings.Repeat("> ", 30<<10),
+	"unclosed links":  strings.Repeat("[a](", 15<<10),
+	"open brackets":   strings.Repeat("[", 60<<10),
+	"nested lists":    strings.Repeat("- ", 30<<10) + "x",
+	"over the cap":    strings.Repeat("plain words. ", maxMarkdown/13+10),
+	"quotes, wrapped": strings.Repeat(strings.Repeat(">", 40)+" x\n", 1000),
+}
+
+// A README built to stall the parser is shown as text, within the render
+// budget, and is counted.
+func TestHostileReadmeFallsBackInTime(t *testing.T) {
+	e := newEnv(t, Options{Metrics: nil})
+	branch := 0
+	for name, src := range hostileReadmes {
+		branch++
+		rev := fmt.Sprintf("hostile%d", branch)
+		fixture.CommitFiles(e.up, rev, name, map[string]string{"README.md": src + "\n<script>alert(1)</script>\n"})
+		e.Sync(1, e.up)
+		before := testutil.ToFloat64(e.h.metrics.RenderFallbacks.WithLabelValues(renderMarkdownKind))
+		start := time.Now()
+		w := e.get("/Acme/Widget/-/tree/" + rev)
+		if elapsed := time.Since(start); elapsed > renderBudget {
+			t.Errorf("%s: the page took %v, budget %v", name, elapsed, renderBudget)
+		}
+		wantPage(t, name, w, http.StatusOK, `<pre class="plain">`, "&lt;script&gt;alert(1)&lt;/script&gt;")
+		if strings.Contains(w.Body.String(), `class="markdown"`) {
+			t.Errorf("%s: rendered as markdown", name)
+		}
+		if got := testutil.ToFloat64(e.h.metrics.RenderFallbacks.WithLabelValues(renderMarkdownKind)); got != before+1 {
+			t.Errorf("%s: fallback counter went from %v to %v", name, before, got)
+		}
+	}
+}
+
+func TestMarkdownHostile(t *testing.T) {
+	for name, src := range map[string]string{
+		"the test readme":  readme,
+		"thematic breaks":  "a\n\n" + strings.Repeat("-", 80) + "\n\n" + strings.Repeat("* ", 40) + "\n\n" + strings.Repeat("=", 80) + "\n",
+		"nested lists":     "- a\n  - b\n    - c\n      - d\n        - e\n",
+		"quoted reply":     "> > > three deep\n",
+		"many links":       strings.Repeat("[a](b) (c) [d]\n", 2000),
+		"lisp in a fence":  "```\n" + strings.Repeat("(defun f (x)\n", 20) + "```\n",
+		"parens reset":     strings.Repeat("an aside (never closed\n\n", 200),
+		"table":            "| a | b |\n|---|---|\n| 1 | 2 |\n",
+		"empty":            "",
+		"deep but allowed": strings.Repeat(">", maxMarkdownNesting) + " x",
+	} {
+		if markdownHostile([]byte(src)) {
+			t.Errorf("%s: ordinary markdown was refused", name)
+		}
+	}
+	for name, src := range hostileReadmes {
+		if name != "over the cap" && !markdownHostile([]byte(src)) {
+			t.Errorf("%s: not recognised", name)
+		}
+	}
+}
+
+// The pool is what bounds a render the screen did not catch: the request
+// stops waiting at the budget, and the job keeps its slot until it really
+// ends, so at most maxConcurrentRenders of them burn CPU at any time.
+func TestRenderPoolBoundsLatencyAndConcurrency(t *testing.T) {
+	fallbacks := 0
+	p := newRenderPool(func(string) { fallbacks++ })
+	p.budget = 20 * time.Millisecond
+	block := make(chan struct{})
+	slow := func() template.HTML { <-block; return "late" }
+
+	for i := range maxConcurrentRenders {
+		start := time.Now()
+		if out, ok := p.run(context.Background(), renderMarkdownKind, slow); ok || out != "" {
+			t.Fatalf("slow render %d returned %q", i, out)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("the caller waited %v for a render over budget", elapsed)
+		}
+	}
+	if len(p.slots) != maxConcurrentRenders || fallbacks != maxConcurrentRenders {
+		t.Fatalf("slots held %d, fallbacks %d", len(p.slots), fallbacks)
+	}
+	// Every slot is burning: the next render is not even started.
+	ran := false
+	if _, ok := p.run(context.Background(), renderMarkdownKind, func() template.HTML { ran = true; return "x" }); ok || ran {
+		t.Fatal("a render ran beyond the concurrency bound")
+	}
+	close(block)
+	for len(p.slots) > 0 { // the overrunning jobs end and free their slots
+		p.slots <- struct{}{}
+		<-p.slots
+	}
+	p.budget = time.Minute
+	if out, ok := p.run(context.Background(), renderMarkdownKind, func() template.HTML { return "ok" }); !ok || out != "ok" {
+		t.Fatalf("render with free slots: %q %v", out, ok)
+	}
+	// A request that ends stops waiting too.
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	block2 := make(chan struct{})
+	defer close(block2)
+	if _, ok := p.run(gone, renderHighlightKind, func() template.HTML { <-block2; return "" }); ok {
+		t.Fatal("a render outlived its request")
+	}
+}
+
+func TestRenderCache(t *testing.T) {
+	e := newEnv(t, Options{})
+	first := e.get("/Acme/Widget")
+	wantPage(t, "first", first, http.StatusOK, "<h1>Widget</h1>")
+	if len(e.h.renders.cache) != 1 {
+		t.Fatalf("%d cache entries after one README", len(e.h.renders.cache))
+	}
+	// With every render slot taken the page still shows the rendering.
+	for range maxConcurrentRenders {
+		e.h.renders.slots <- struct{}{}
+	}
+	wantPage(t, "cached", e.get("/Acme/Widget"), http.StatusOK, "<h1>Widget</h1>")
+	// Another directory's README is another entry, and with no slot it is
+	// shown as text. Links differ by location, so the key includes it.
+	wantPage(t, "uncached", e.get("/Acme/Widget/-/tree/"+e.tip), http.StatusOK, `<pre class="plain"># Widget`)
+
+	p := newRenderPool(func(string) {})
+	big := template.HTML(strings.Repeat("x", renderCacheBytes/16))
+	for i := range renderCacheEntries + 40 {
+		p.store(fmt.Sprint(i), "small")
+	}
+	if len(p.cache) != renderCacheEntries || p.order.Len() != renderCacheEntries {
+		t.Fatalf("cache holds %d entries", len(p.cache))
+	}
+	if _, ok := p.cached("0"); ok {
+		t.Error("the oldest entry was not evicted")
+	}
+	for i := range 40 {
+		p.store(fmt.Sprint("big", i), big)
+	}
+	if p.bytes > renderCacheBytes {
+		t.Fatalf("cache holds %d bytes", p.bytes)
+	}
+	p.store("huge", template.HTML(strings.Repeat("x", renderCacheBytes)))
+	if _, ok := p.cached("huge"); ok {
+		t.Error("an entry larger than the cache's share was stored")
+	}
+}
+
+// A file page is never much larger than the file: content that is mostly
+// line breaks is printed in one block instead of a row of markup per line.
+func TestBlobPageDoesNotAmplify(t *testing.T) {
+	e := newEnv(t, Options{})
+	files := map[string]string{
+		"newlines.txt": strings.Repeat("\n", maxBlobShown),
+		"newlines.go":  strings.Repeat("\n", maxHighlight),
+		"short.go":     strings.Repeat("x\n", 60<<10),
+		"many.txt":     strings.Repeat("a line of ordinary length here\n", maxNumberedLines+100),
+		"braces.c":     strings.Repeat("{\n}\n", 40<<10),
+	}
+	fixture.CommitFiles(e.up, "amp", "amplifiers", files)
+	e.Sync(1, e.up)
+	for name, content := range files {
+		w := e.get("/Acme/Widget/-/blob/amp/" + name)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", name, w.Code)
+		}
+		if limit := 2*len(content) + 64<<10; w.Body.Len() > limit {
+			t.Errorf("%s: %d bytes of file became %d bytes of page", name, len(content), w.Body.Len())
+		}
+		if strings.Contains(w.Body.String(), `class="lnt"`) {
+			t.Errorf("%s: printed with per-line markup", name)
+		}
+	}
+	// Ordinary source still gets numbers, and stays within a small multiple.
+	src := strings.Repeat("func f() int { return 1 } // a line\n", 3000)
+	fixture.CommitFiles(e.up, "amp2", "ordinary", map[string]string{"ordinary.go": src})
+	e.Sync(1, e.up)
+	w := e.get("/Acme/Widget/-/blob/amp2/ordinary.go")
+	if !strings.Contains(w.Body.String(), `id="L3000"`) || w.Body.Len() > 16*len(src) {
+		t.Errorf("ordinary source: %d bytes became %d", len(src), w.Body.Len())
+	}
+}
+
+// Highlighting runs in the render pool: with no slot, or past the budget,
+// the file is printed plain with numbers and the fallback is counted.
+func TestHighlightFallsBack(t *testing.T) {
+	e := newEnv(t, Options{})
+	for range maxConcurrentRenders {
+		e.h.renders.slots <- struct{}{}
+	}
+	w := e.get("/Acme/Widget/-/blob/main/src/main.go")
+	wantPage(t, "no slot", w, http.StatusOK, "package main", `id="L1"`)
+	if strings.Contains(w.Body.String(), `class="kn"`) {
+		t.Error("highlighted without a render slot")
+	}
+	if n := testutil.ToFloat64(e.h.metrics.RenderFallbacks.WithLabelValues(renderHighlightKind)); n != 1 {
+		t.Errorf("highlight fallbacks = %v", n)
+	}
+	for range maxConcurrentRenders {
+		<-e.h.renders.slots
+	}
+	// A lexer out of time yields nothing, and the page prints plain.
+	saved := highlightBudget
+	highlightBudget = -time.Second
+	defer func() { highlightBudget = saved }()
+	w = e.get("/Acme/Widget/-/blob/main/src/main.go")
+	if strings.Contains(w.Body.String(), `class="kn"`) || !strings.Contains(w.Body.String(), "package main") {
+		t.Error("a lexer past its budget was not replaced by plain text")
+	}
+}
+
+// Requests that run git wait briefly for a slot and are then turned away;
+// downloads are counted apart, and pages without git are not counted.
+func TestPageSlots(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.h.pageWait = 0
+	for range maxConcurrentPages {
+		e.h.pageSlots <- struct{}{}
+	}
+	for _, target := range []string{"/Acme/Widget", "/Acme/Widget/-/tree/main", "/Acme/Widget/-/commit/" + e.tip, "/Acme/Widget/-/history"} {
+		w := e.get(target)
+		wantPage(t, target, w, http.StatusServiceUnavailable, "busy")
+		if w.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: no Retry-After", target)
+		}
+	}
+	wantPage(t, "list", e.get("/"), http.StatusOK, "Acme/Widget")
+	wantPage(t, "raw", e.get("/Acme/Widget/-/raw/main/src/main.go"), http.StatusOK, "package main")
+	for range maxConcurrentDownloads {
+		e.h.downloads <- struct{}{}
+	}
+	wantPage(t, "raw busy", e.get("/Acme/Widget/-/raw/main/src/main.go"), http.StatusServiceUnavailable)
+	<-e.h.pageSlots
+	wantPage(t, "tree with a slot", e.get("/Acme/Widget/-/tree/main"), http.StatusOK, "README.md")
+	if len(e.h.pageSlots) != maxConcurrentPages-1 || len(e.h.downloads) != maxConcurrentDownloads {
+		t.Errorf("slots leaked: %d pages, %d downloads", len(e.h.pageSlots), len(e.h.downloads))
+	}
+	// A request whose client is gone gives up the wait without an answer.
+	e.h.pageSlots <- struct{}{}
+	e.h.pageWait = time.Hour
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, httptest.NewRequestWithContext(gone, http.MethodGet, "/Acme/Widget/-/tree/main", nil))
+	if rec.Body.Len() != 0 {
+		t.Errorf("answered a client that is gone: %q", rec.Body.String())
+	}
+}
+
+// deadlineWriter records the write deadlines a handler sets.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (d *deadlineWriter) SetWriteDeadline(t time.Time) error {
+	d.deadlines = append(d.deadlines, t)
+	return nil
+}
+
+// Downloads renew a write deadline with every write, so a client that
+// stops reading ends the transfer (and frees its slot and its git child).
+func TestDownloadsRenewWriteDeadline(t *testing.T) {
+	e := newEnv(t, Options{})
+	big := strings.Repeat("0123456789abcdef", 8<<10)
+	fixture.CommitFiles(e.up, "dl", "download", map[string]string{"big.txt": big})
+	e.Sync(1, e.up)
+	for _, target := range []string{"/Acme/Widget/-/raw/dl/big.txt", "/Acme/Widget/-/bundle?at=2030-01-01T00:00:00Z"} {
+		w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+		before := time.Now()
+		e.h.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil))
+		if w.Code != http.StatusOK || len(w.deadlines) == 0 {
+			t.Fatalf("%s: status %d, %d write deadlines", target, w.Code, len(w.deadlines))
+		}
+		for _, d := range w.deadlines {
+			if d.Before(before.Add(writeStallTimeout)) || d.After(time.Now().Add(writeStallTimeout)) {
+				t.Errorf("%s: deadline %v from the write, want %v", target, d.Sub(before), writeStallTimeout)
+			}
+		}
+	}
+}

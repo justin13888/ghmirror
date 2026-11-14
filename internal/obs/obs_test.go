@@ -136,6 +136,7 @@ func TestMetricsCatalog(t *testing.T) {
 	m.SnapshotAppends.Inc()
 	m.RecoveredFiles.WithLabelValues("lock").Inc()
 	m.Maintenance.WithLabelValues("ok").Inc()
+	m.touchHTTP()
 	m.Writer.Set(1)
 	touchSync(m)
 	families, err := m.Registry().Gather()
@@ -178,6 +179,18 @@ func TestMetricsAreDocumented(t *testing.T) {
 	}
 	for name := range documented {
 		t.Errorf("docs/observability.md documents %s, which is not registered", name)
+	}
+}
+
+func TestRequestInfo(t *testing.T) {
+	SetSubject(context.Background(), "nobody") // no holder: a no-op
+	ctx, info := WithRequestInfo(context.Background())
+	if info.Subject() != "" {
+		t.Fatal("fresh RequestInfo has a subject")
+	}
+	SetSubject(ctx, "user-1")
+	if info.Subject() != "user-1" {
+		t.Fatalf("Subject = %q", info.Subject())
 	}
 }
 

@@ -57,5 +57,6 @@ write access, multiple active replicas, SSH.
 | `internal/auth` | OIDC, sessions, clone credentials |
 | `internal/web` | HTML handlers and templates |
 | `internal/githttp` | Smart HTTP upload-pack |
+| `internal/server` | The public handler: routing between auth, web and githttp, request logging, spans and metrics, listener settings |
 | `internal/cli` | Subcommands and `serve` wiring |
-| `internal/testing/*` | Fakes: GitHub API, upstream git over HTTP, OIDC provider, App manifest flow |
+| `internal/testing/*` | Fakes: GitHub API, upstream git over HTTP, OIDC provider, App manifest flow; a mirrored-repository fixture |
