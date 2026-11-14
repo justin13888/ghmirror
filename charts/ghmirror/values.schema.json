@@ -27,9 +27,9 @@
     "exclude": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "skipArchived": {"type": "boolean"},
     "skipForks": {"type": "boolean"},
-    "pollInterval": {"type": "string", "pattern": "^([0-9]+(d|h|m|s|ms|us|µs|ns))*$"},
+    "pollInterval": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(d|h|m|s|ms|us|µs|ns))*$"},
     "workers": {"type": ["integer", "null"], "minimum": 1},
-    "retention": {"type": "string", "pattern": "^(forever|([0-9]+(d|h|m|s|ms|us|µs|ns))*)$"},
+    "retention": {"type": "string", "pattern": "^(forever|([0-9]+(\\.[0-9]+)?(d|h|m|s|ms|us|µs|ns))*)$"},
     "minFree": {"type": "string"},
     "logLevel": {"type": "string", "enum": ["", "debug", "info", "warn", "error"]},
     "healthcheckPingUrl": {"type": "string"},
@@ -141,7 +141,8 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "labels": {"type": "object", "additionalProperties": {"type": "string"}},
-        "alertLabels": {"type": "object", "additionalProperties": {"type": "string"}}
+        "alertLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "cycleStaleSeconds": {"type": ["integer", "null"], "minimum": 60}
       }
     },
     "networkPolicy": {
@@ -151,6 +152,7 @@
         "enabled": {"type": "boolean"},
         "httpFrom": {"type": "array", "items": {"type": "object"}},
         "opsFrom": {"type": "array", "items": {"type": "object"}},
+        "egress": {"type": "object", "additionalProperties": false, "properties": {"dns": {"type": "boolean"}, "https": {"type": "boolean"}, "oidcIssuer": {"type": "boolean"}, "otlp": {"type": "boolean"}}},
         "extraEgress": {"type": "array", "items": {"type": "object"}}
       }
     }

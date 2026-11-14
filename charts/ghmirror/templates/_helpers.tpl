@@ -79,6 +79,7 @@ instead of the first schema or template error.
 {{- if not .Values.httpRoute.hostnames }}{{ $missing = append $missing "httpRoute.hostnames (required when httpRoute.enabled)" }}{{ end }}
 {{- end }}
 {{- if and .Values.ingress.enabled (not .Values.ingress.host) }}{{ $missing = append $missing "ingress.host (required when ingress.enabled)" }}{{ end }}
+{{- if and .Values.networkPolicy.enabled .Values.serviceMonitor.enabled (not .Values.networkPolicy.opsFrom) }}{{ $missing = append $missing "networkPolicy.opsFrom (the peers allowed to scrape port 9090, such as your Prometheus namespace; without it the NetworkPolicy blocks the ServiceMonitor's scrapes)" }}{{ end }}
 {{- if $missing }}
 {{- fail (printf "\n\nghmirror: required values are missing:\n  - %s\n" (join "\n  - " $missing)) }}
 {{- end }}
@@ -101,6 +102,43 @@ One alerting rule. Arguments: root context, alert name, severity, `for`
     {{- toYaml . | nindent 4 }}
     {{- end }}
   annotations:
-    summary: {{ printf "ghmirror: %s" (index . 1 | trimPrefix "Ghmirror" | regexReplaceAll "([a-z0-9])([A-Z])" "${1} ${2}" | lower) | quote }}
+    summary: {{ printf "ghmirror: %s" (regexReplaceAll "([a-z0-9])([A-Z])" (index . 1 | trimPrefix "Ghmirror") "${1} ${2}" | lower) | quote }}
     description: {{ index . 5 | quote }}
+{{- end }}
+
+{{/*
+Seconds in a ghmirror duration (docs/spec/10-config.md): Go units with an
+optional day count, such as 90s, 2m, 1d12h or 1.5h. Sub-second units count
+as nothing.
+*/}}
+{{- define "ghmirror.durationSeconds" -}}
+{{- $total := 0.0 }}
+{{- range regexFindAll "[0-9.]+(ms|us|µs|ns|d|h|m|s)" . -1 }}
+{{- $n := regexFind "^[0-9.]+" . | float64 }}
+{{- $unit := regexFind "[a-zµ]+$" . }}
+{{- $factor := get (dict "d" 86400.0 "h" 3600.0 "m" 60.0 "s" 1.0) $unit | default 0.0 }}
+{{- $total = addf $total (mulf $n $factor) }}
+{{- end }}
+{{- $total | ceil | int }}
+{{- end }}
+
+{{/*
+After how many seconds without a completed sync cycle to alert: the value
+when it is set, else three poll intervals and at least 15 minutes.
+*/}}
+{{- define "ghmirror.cycleStaleSeconds" -}}
+{{- if .Values.prometheusRule.cycleStaleSeconds }}
+{{- int .Values.prometheusRule.cycleStaleSeconds }}
+{{- else }}
+{{- max 900 (mul 3 (include "ghmirror.durationSeconds" (default "2m" .Values.pollInterval) | int)) }}
+{{- end }}
+{{- end }}
+
+{{/*
+The TCP port of an http(s) URL: the explicit one, else the scheme's default.
+*/}}
+{{- define "ghmirror.urlPort" -}}
+{{- $u := urlParse . }}
+{{- $port := regexFind ":[0-9]+$" $u.host | trimPrefix ":" }}
+{{- if $port }}{{ $port }}{{ else if eq $u.scheme "http" }}80{{ else }}443{{ end }}
 {{- end }}

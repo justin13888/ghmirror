@@ -5,6 +5,7 @@ label the ServiceMonitor produces. test/chart fails when an expression names a
 ghmirror_* metric the binary does not register.
 */ -}}
 {{- $job := printf "job=%q" (include "ghmirror.job" .) }}
+{{- $stale := include "ghmirror.cycleStaleSeconds" . }}
 {{- $pvc := printf "namespace=%q,persistentvolumeclaim=%q" .Release.Namespace (include "ghmirror.pvcName" .) }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -20,8 +21,8 @@ spec:
     - name: ghmirror.process
       rules:
         {{- include "ghmirror.alert" (list . "GhmirrorDown" "critical" "5m"
-          (printf "up{%s} == 0" $job)
-          "The process is gone or the ops port is unreachable.") | nindent 8 }}
+          (printf "up{%s} == 0 or absent(up{%s})" $job $job)
+          "The process is gone, was never scheduled (a Pending pod, a volume that cannot attach) or the ops port is unreachable.") | nindent 8 }}
         {{- include "ghmirror.alert" (list . "GhmirrorRestarting" "warning" ""
           (printf "changes(process_start_time_seconds{%s}[1h]) > 2" $job)
           "Crash loop: read the last ERROR log record before each exit.") | nindent 8 }}
@@ -31,8 +32,11 @@ spec:
     - name: ghmirror.sync
       rules:
         {{- include "ghmirror.alert" (list . "GhmirrorNoCompletedCycle" "critical" "5m"
-          (printf "(time() - ghmirror_sync_last_completed_cycle_timestamp_seconds{%s} > 900) and on (job, instance) (ghmirror_writer{%s} == 1)" $job $job)
-          "No sync cycle has completed for 15 minutes: discovery is failing or syncing is paused. The discovery and paused alerts say which.") | nindent 8 }}
+          (printf "(ghmirror_sync_last_completed_cycle_timestamp_seconds{%s} > 0) and (time() - ghmirror_sync_last_completed_cycle_timestamp_seconds{%s} > %s) and on (job, instance) (ghmirror_writer{%s} == 1)" $job $job $stale $job)
+          (printf "No sync cycle has completed for %s seconds (three poll intervals, at least 15 minutes): discovery is failing or syncing is paused. The discovery and paused alerts say which." $stale)) | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorNoCycleSinceStart" "warning" "5m"
+          (printf "(ghmirror_sync_last_completed_cycle_timestamp_seconds{%s} == 0) and on (job, instance) (time() - process_start_time_seconds{%s} > 3600) and on (job, instance) (ghmirror_writer{%s} == 1)" $job $job $job)
+          "The process has been up for an hour without completing a single sync cycle: discovery never succeeded or syncing has been paused since the start.") | nindent 8 }}
         {{- include "ghmirror.alert" (list . "GhmirrorDiscoveryFailing" "warning" ""
           (printf "increase(ghmirror_discovery_runs_total{%s,outcome=\"incomplete\"}[30m]) > 3" $job)
           "GitHub's listings fail or do not add up (an outage, a revoked permission, a suspended App). Known repositories keep syncing; nothing is orphaned meanwhile. The `discovery incomplete` log record names the cause.") | nindent 8 }}
@@ -79,10 +83,10 @@ spec:
           "READMEs or files are shown as plain text: a repository has content the renderers choke on, or the two render slots are saturated. Cosmetic unless it persists.") | nindent 8 }}
     - name: ghmirror.storage
       rules:
-        {{- include "ghmirror.alert" (list . "GhmirrorVolumeAbove80Percent" "warning" "15m"
+        {{- include "ghmirror.alert" (list . "GhmirrorVolumeNearlyFull" "warning" "15m"
           (printf "kubelet_volume_stats_used_bytes{%s} / kubelet_volume_stats_capacity_bytes{%s} > 0.8" $pvc $pvc)
           "Grow the volume before the disk guard (minFree) pauses syncing.") | nindent 8 }}
-        {{- include "ghmirror.alert" (list . "GhmirrorDiskAbove80Percent" "warning" "15m"
+        {{- include "ghmirror.alert" (list . "GhmirrorDiskNearlyFull" "warning" "15m"
           (printf "1 - ghmirror_disk_free_bytes{%s} / ghmirror_disk_total_bytes{%s} > 0.8" $job $job)
           "The same as the volume alert, from the disk guard's own measurement.") | nindent 8 }}
         {{- include "ghmirror.alert" (list . "GhmirrorDiskCannotBeMeasured" "warning" ""

@@ -154,6 +154,9 @@ prometheusRule:
   labels: {}
   # -- Extra labels on every alert, e.g. for routing.
   alertLabels: {}
+  # -- Seconds without a completed sync cycle before GhmirrorNoCompletedCycle
+  # fires. Empty: three times pollInterval, at least 900.
+  cycleStaleSeconds: null
 
 networkPolicy:
   enabled: false
@@ -161,9 +164,19 @@ networkPolicy:
   # anyone.
   httpFrom: []
   # -- Peers allowed to reach the ops port 9090 (Prometheus). Empty: nobody
-  # but the kubelet, whose probes network policies do not block.
+  # but the kubelet, whose probes network policies do not block. Required
+  # when serviceMonitor.enabled, or the scrapes would be dropped.
   opsFrom: []
-  # -- Extra egress rules (NetworkPolicyEgressRule). DNS and TCP 443 (GitHub,
-  # the OIDC issuer) are always allowed; add your OTLP collector or an issuer
-  # on another port here.
+  egress:
+    # -- Allow DNS (port 53, UDP and TCP).
+    dns: true
+    # -- Allow TCP 443 to anywhere: the GitHub API and git over https.
+    https: true
+    # -- Allow the TCP port of oidc.issuer to anywhere (443 for https, or the
+    # port in the URL for an issuer inside the cluster).
+    oidcIssuer: true
+    # -- Allow the TCP port of otlp.endpoint to anywhere, when it is set.
+    otlp: true
+  # -- Extra egress rules (NetworkPolicyEgressRule), for anything the
+  # switches above do not cover or to name a destination exactly.
   extraEgress: []

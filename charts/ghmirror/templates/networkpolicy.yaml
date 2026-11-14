@@ -28,16 +28,26 @@ spec:
         {{- toYaml . | nindent 8 }}
     {{- end }}
   egress:
-    # DNS.
+    {{- if .Values.networkPolicy.egress.dns }}
     - ports:
         - port: 53
           protocol: UDP
         - port: 53
           protocol: TCP
-    # GitHub (API and git over https) and the OIDC issuer.
+    {{- end }}
+    {{- /* TCP ports open to anywhere: 443 for GitHub, and whatever the OIDC
+           issuer and the OTLP collector listen on when that is another port. */}}
+    {{- $ports := list }}
+    {{- if .Values.networkPolicy.egress.https }}{{ $ports = append $ports 443 }}{{ end }}
+    {{- if .Values.networkPolicy.egress.oidcIssuer }}{{ $ports = append $ports (include "ghmirror.urlPort" .Values.oidc.issuer | int) }}{{ end }}
+    {{- if and .Values.networkPolicy.egress.otlp .Values.otlp.endpoint }}{{ $ports = append $ports (include "ghmirror.urlPort" .Values.otlp.endpoint | int) }}{{ end }}
+    {{- with $ports | uniq }}
     - ports:
-        - port: 443
+        {{- range . }}
+        - port: {{ . }}
           protocol: TCP
+        {{- end }}
+    {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
