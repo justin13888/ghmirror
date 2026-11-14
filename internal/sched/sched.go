@@ -3,7 +3,7 @@
 // Package sched runs the mirror: every cycle it discovers what the GitHub
 // App can read, reconciles that with the state DB (filters, renames,
 // orphans, suspensions) and syncs every due repository on a bounded number
-// of workers (docs/spec.md section 3).
+// of workers (docs/spec/03-sync.md).
 package sched
 
 import (
@@ -175,7 +175,7 @@ func waitTimer(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Recover is the startup pass of docs/spec.md section 3: it removes what a
+// Recover is the startup pass of docs/spec/03-sync.md: it removes what a
 // killed process left behind in every repository and logs changes that
 // were applied but not recorded. Run calls it; it must finish before any
 // cycle starts.

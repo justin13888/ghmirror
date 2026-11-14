@@ -1,6 +1,6 @@
 // Package github is the minimal GitHub App client ghmirror needs: the App
 // JWT, installation tokens, the installation and repository listings, and
-// the rate-limit pause (docs/spec.md section 3). It is built on net/http;
+// the rate-limit pause (docs/spec/03-sync.md). It is built on net/http;
 // no token ever reaches a log line, an error, a span or a metric label.
 package github
 

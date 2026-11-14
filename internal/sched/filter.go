@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// Filter decides which listed repositories are mirrored (docs/spec.md
-// section 3): include and exclude globs on the lower-cased owner/repo with
+// Filter decides which listed repositories are mirrored (docs/spec/03-sync.md): include and exclude globs on the lower-cased owner/repo with
 // path.Match semantics, exclude winning, plus the archived and fork
 // switches.
 type Filter struct {

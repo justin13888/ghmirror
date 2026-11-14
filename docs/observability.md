@@ -1,11 +1,49 @@
 # Observability
 
-What ghmirror reports about itself. `internal/obs` owns all of it; a test
-fails when the metrics table below and the code disagree.
+What ghmirror reports about itself, and what to alert on. `internal/obs` owns
+all of it; a test fails when the metrics table below and the code disagree.
+
+## The ops port
+
+`GHM_OPS_ADDR` (default `:9090`) is a second listener, separate from the
+public one. It is **unauthenticated**: expose it to the kubelet and to
+Prometheus, never to users. It serves exactly three paths (`GET`/`HEAD`);
+everything else is `404`.
+
+| Path | Answers | Use as |
+|---|---|---|
+| `/healthz` | `200 ok` while the process runs | liveness probe |
+| `/readyz` | `200` when every readiness check passes, else `503`; JSON either way | readiness probe |
+| `/metrics` | Prometheus text format | scrape target |
+
+```json
+{"status":"unavailable","checks":[{"name":"state_db","ok":true},{"name":"public_listener","ok":false,"error":"..."}]}
+```
+
+Readiness checks: `startup` (every service has started), `state_db` (the
+state database answers) and `public_listener` (the public port accepts
+connections). Each check has 5 seconds. The ops port opens first, so
+`/healthz` answers while the process waits for the writer lock and runs
+startup recovery; `/readyz` is `503` until that is done. Sync freshness is
+deliberately not a check: a mirror that is behind still serves what it has,
+and taking it out of rotation would only add an outage.
+
+On SIGTERM or SIGINT the process stops its services in reverse start order
+(public server first, ops server last, so probes and a final scrape still
+work during the drain), within 20 seconds, then flushes traces (2 seconds at
+most; an unreachable collector costs a warning, nothing else), closes the
+state DB and releases the writer lock. It exits `0` after a clean shutdown
+and `1` if a service failed or did not stop in time; in the latter case it
+keeps the writer lock until the process is gone. A second signal kills it at
+once.
+
+Exactly one process mirrors: the one holding the writer lock
+(`ghmirror_writer 1`). A process that cannot get the lock within 60 seconds
+of starting serves read-only (`ghmirror_writer 0`), looks again every 30
+seconds, and exits non-zero as soon as the lock is free so that it is
+restarted as the writer.
 
 ## Metrics
-
-Prometheus, served at `/metrics` on the ops port.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -17,6 +55,7 @@ Prometheus, served at `/metrics` on the ops port.
 | `ghmirror_retention_reclaimed_bytes_total` | counter | | Disk bytes reclaimed by repacking after archive refs expired. |
 | `ghmirror_snapshot_appends_total` | counter | | Commits appended to repository snapshot logs. |
 | `ghmirror_sync_ref_changes_total` | counter | `kind` | Live ref changes applied by sync, by kind (create, update, force, delete). |
+| `ghmirror_writer` | gauge | | Whether this process holds the single-writer lock and mirrors (1) or serves read-only (0). |
 | `ghmirror_github_api_requests_total` | counter | `endpoint`, `status` | GitHub API calls by endpoint template and HTTP status (error when no response arrived). |
 | `ghmirror_github_api_request_duration_seconds` | histogram | `endpoint` | Duration of GitHub API calls by endpoint template. |
 | `ghmirror_github_rate_limit_remaining` | gauge | | GitHub API quota left, as reported by the most recent response. |
@@ -34,34 +73,33 @@ Prometheus, served at `/metrics` on the ops port.
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never
-become label values.
+become label values. `/metrics` also carries the standard Go runtime (`go_*`)
+and process (`process_*`) collectors.
 
-Things worth alerting on:
+## What to alert on
 
-- `time() - ghmirror_sync_last_completed_cycle_timestamp_seconds` growing past
-  a few poll intervals: discovery is failing or syncing is paused
-  (`ghmirror_sync_paused`, `ghmirror_discovery_runs_total{outcome="incomplete"}`
-  say which). `GHM_HEALTHCHECK_PING_URL` reports the same thing to an outside
-  monitor.
-- `ghmirror_sync_paused{reason="disk"} == 1`: the volume is below `min_free`
-  and nothing is being fetched.
-- `ghmirror_repos{status="failing"}` or `{status="orphaned"}` above zero for
-  long: repositories that are not being backed up.
+The expressions assume the scrape job is called `ghmirror`.
 
-- `ghmirror_recovery_removed_files_total` increasing: git children are being
-  killed while they work (at startup, or before the operation that follows a
-  failed one).
-- `rate(ghmirror_git_command_duration_seconds_count{outcome="error"}[15m])`
-  staying high for `command="fetch"`: upstream or credentials are failing.
-- `ghmirror_sync_ref_changes_total{kind="force"}` or `{kind="delete"}`
-  spiking: upstream history is being rewritten; the old tips are under
-  `refs/ghmirror/archive/` for the retention window.
+| Alert | Expression | Means |
+|---|---|---|
+| Down | `up{job="ghmirror"} == 0` for 5m | The process is gone or the ops port is unreachable. |
+| Restarting | `changes(process_start_time_seconds{job="ghmirror"}[1h]) > 2` | Crash loop: read the last `ERROR` log record before each exit. |
+| Nobody is mirroring | `max(ghmirror_writer{job="ghmirror"}) == 0` for 10m | Every process serves read-only: the writer lock is held by something that is not mirroring (a stuck old process, a stale lock on a network filesystem). |
+| Fetches failing | `sum(rate(ghmirror_git_command_duration_seconds_count{command=~"fetch\|ls-remote",outcome="error"}[15m])) / sum(rate(ghmirror_git_command_duration_seconds_count{command=~"fetch\|ls-remote"}[15m])) > 0.2` for 30m | Upstream, the network or the App's credentials are failing for many repositories. |
+| Git being killed | `increase(ghmirror_recovery_removed_files_total{kind=~"lock\|tmp"}[1h]) > 0` | Git children died mid-operation (OOM kill, node eviction, timeout). Nothing is lost; find out what kills them. |
+| Maintenance failing | `increase(ghmirror_maintenance_runs_total{outcome="error"}[1d]) > 0` | Repositories are not being repacked; disk use and clone times grow. |
+| Volume above 80% | `kubelet_volume_stats_used_bytes{persistentvolumeclaim="ghmirror-data"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim="ghmirror-data"} > 0.8` | Grow the volume before the disk guard (`GHM_MIN_FREE`) pauses syncing. Outside Kubernetes use the node exporter's `node_filesystem_avail_bytes`. |
+| History rewritten | `increase(ghmirror_sync_ref_changes_total{kind=~"force\|delete"}[1h]) > 50` | Informational: upstream is rewriting or deleting a lot. The old tips are under `refs/ghmirror/archive/` for the retention window. |
+
+<!-- integration: add scheduler, retention, github, http and auth alerts here -->
 
 ## Traces
 
 OpenTelemetry over OTLP/HTTP, enabled when `OTEL_EXPORTER_OTLP_ENDPOINT` is
-set; the other standard `OTEL_EXPORTER_OTLP_*` variables apply. Without it no
-spans are recorded.
+set (for example `http://otel-collector:4318`); the other standard
+`OTEL_EXPORTER_OTLP_*` variables (headers, timeout, compression) apply.
+Without it no spans are recorded. The resource is `service.name=ghmirror`
+with `service.version`. Pending spans are flushed at shutdown.
 
 | Span | Attributes |
 |---|---|
@@ -70,14 +108,35 @@ spans are recorded.
 | `repository sync` | `repo.id`, `sync.outcome` |
 | `github <METHOD> <endpoint template>` | `github.endpoint`, `http.status_code` |
 
-Spans never carry git arguments or output, URLs with IDs in them, or tokens.
-Repository syncs and GitHub API calls are children of their cycle's span.
+Spans never carry git arguments, output, URLs with credentials or IDs, or
+tokens. Repository syncs and GitHub API calls are children of their cycle's
+span.
 
 ## Logs
 
-JSON on stderr, one object per line (`log/slog`), at `GHM_LOG_LEVEL` and
-above. A record logged inside a span has `trace_id`; records about one
-repository have `repo_id`; every record the scheduler writes has the
-`cycle_id` of its cycle. Each git child is logged at `debug` with its
-subcommand, outcome, exit code and duration, never its arguments; each GitHub
-API call with its endpoint template and status.
+JSON on stderr, one object per line (`log/slog`), at `GHM_LOG_LEVEL`
+(`debug`, `info`, `warn`, `error`; default `info`) and above. Nothing else is
+written to stderr once `serve` has read its configuration; a configuration
+error before that is a single plain line.
+
+| Field | Present |
+|---|---|
+| `time`, `level`, `msg` | always |
+| `trace_id` | when the record was logged inside a span; joins logs to traces |
+| `repo_id` | records about one repository (the GitHub repository ID) |
+| `cycle_id` | records of one sync cycle |
+| `service` | lifecycle records of one service (`ops server`, ...) |
+| `error` | the failure, as text; never contains a token or git arguments |
+
+Each git child is logged at `debug` with its subcommand, outcome, exit code
+and duration; each GitHub API call with its endpoint template and status. Records worth knowing:
+
+- `another ghmirror process holds the writer lock: serving read-only` (warn):
+  this process serves but does not mirror. `the writer lock is free` (error)
+  follows when the writer is gone, and the process exits to be restarted.
+- `startup recovery done`, `all services started`, `shutdown requested`,
+  `ghmirror stopped` (info): the lifecycle of a healthy run.
+- `stopping after a failure`, `shutdown deadline exceeded`, `a service is
+  still running: keeping the writer lock`, `ghmirror stopped with errors`
+  (error): why the process exited non-zero.
+- `trace flush failed` (warn): the collector did not take the last spans.

@@ -1,6 +1,6 @@
 // Package state is the SQLite store of operational state: which
 // repositories exist, how their syncs are going, and which names resolve to
-// them (docs/spec.md section 6). History lives in git, never here.
+// them (docs/spec/06-state.md). History lives in git, never here.
 package state
 
 import (
@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,8 +58,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 // OpenReadOnly opens an existing database for a process that did not get
-// the writer lock. It never changes the file; if the schema is not the one
-// this binary expects, it fails rather than guess.
+// the writer lock. The file is opened read-only and is never changed; if the
+// schema is not the one this binary expects, it fails rather than guess.
+//
+// It works next to a live writer and on a database nobody has open, in a
+// directory this process can or cannot write to. The only thing it may
+// create is SQLite's own transient <path>-wal and <path>-shm pair, and only
+// when they are missing and the directory is writable; in a directory that
+// is not writable it creates nothing.
 func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("state: open read-only: %w", err)
@@ -91,6 +98,12 @@ func openDB(path string, readOnly bool) (*sql.DB, error) {
 	q.Add("_pragma", "foreign_keys(ON)")
 	if readOnly {
 		q.Add("_pragma", "query_only(ON)")
+		// Open the file itself read-only: the store must be unable to
+		// change it, not merely unwilling.
+		q.Set("mode", "ro")
+		if immutable(path) {
+			q.Set("immutable", "1")
+		}
 	} else {
 		q.Add("_pragma", "journal_mode(WAL)")
 		q.Add("_pragma", "synchronous(NORMAL)")
@@ -105,6 +118,23 @@ func openDB(path string, readOnly bool) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(4)
 	return db, nil
+}
+
+// immutable reports whether the database can only be read as a frozen
+// file. A WAL-mode database needs its -wal and -shm files even to be read;
+// SQLite creates them when they are missing, which it cannot do in a
+// directory this process may not write to (a read-only mount of a backup,
+// another user's volume). When neither file exists there, no writer has the
+// database open and none can appear, so reading the file without locking or
+// change detection is safe. In every other case the files exist or can be
+// created, and a concurrent writer is handled the normal way.
+func immutable(path string) bool {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(path + suffix); err == nil {
+			return false
+		}
+	}
+	return !writable(filepath.Dir(path))
 }
 
 // Close releases the database.

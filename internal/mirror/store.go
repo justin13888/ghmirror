@@ -1,6 +1,6 @@
 // Package mirror owns one bare repository per mirrored GitHub repository:
 // creation, the crash-safe sync apply, the snapshot log, read queries,
-// maintenance, recovery and archive expiry (docs/spec.md sections 2 to 5).
+// maintenance, recovery and archive expiry (docs/spec/, sections 2 to 5).
 package mirror
 
 import (
@@ -32,7 +32,7 @@ var (
 	ErrReadOnly = errors.New("mirror: store is read-only (this process is not the writer)")
 )
 
-// repoConfig is written into every new repository (docs/spec.md section 2).
+// repoConfig is written into every new repository (docs/spec/02-data-layout.md).
 var repoConfig = [][2]string{
 	{"core.logAllRefUpdates", "false"},
 	{"gc.auto", "0"},
@@ -283,7 +283,7 @@ func (s *Store) Remove(ctx context.Context, id int64) error {
 	return syncDir(s.root)
 }
 
-// RecoverAll is the startup pass of docs/spec.md section 3: sweep leftover
+// RecoverAll is the startup pass of docs/spec/03-sync.md: sweep leftover
 // temporary repositories, then recover every repository. It keeps going
 // after a failure and returns all errors joined.
 func (s *Store) RecoverAll(ctx context.Context) error {

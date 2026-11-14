@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Ref namespaces inside a mirror (docs/spec.md section 2).
+// Ref namespaces inside a mirror (docs/spec/02-data-layout.md).
 const (
 	headsPrefix    = "refs/heads/"
 	tagsPrefix     = "refs/tags/"

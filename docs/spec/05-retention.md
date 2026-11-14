@@ -1,0 +1,23 @@
+# 5. Retention and storage
+
+Part of the [ghmirror specification](../spec.md); "section N" refers to the
+file of that number in this directory.
+
+- Live upstream history is never pruned.
+- `retention` (default `365d`; `forever` disables): daily, per repository under
+  its mutex, delete archive refs whose timestamp is older than the window
+  (strictly before `now - retention`; one archived exactly then is kept); if
+  any were deleted, reclaim with `git repack -a -d` and
+  `git prune --expire=now`, then rewrite the commit graph if there is one.
+  This is the only code path that deletes objects. A marker file in the
+  repository records a reclaim in progress, so one interrupted after the refs
+  were deleted is finished at startup or by the next pass.
+- Repositories `orphaned` (or skipped after having been cloned) for longer than
+  the window are removed by the same daily pass; the state row becomes
+  `expired`. An expired repository that is listed and allowed again is mirrored
+  from scratch.
+- Disk guard: `min_free` (default `10%`, or a size such as `5GiB`). While free
+  space on the data volume is below it, fetching and maintenance pause, serving
+  continues, and the retention pass still runs: at once when the guard trips,
+  then daily as usual. It resumes without a restart. Fetches already running
+  when the guard trips are not interrupted.

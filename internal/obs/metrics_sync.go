@@ -71,12 +71,6 @@ func (m *Metrics) registerSync() {
 		"Disk bytes freed by removing repositories past the retention window.")
 }
 
-func (m *Metrics) gauge(name, help string) prometheus.Gauge {
-	g := prometheus.NewGauge(prometheus.GaugeOpts{Name: name, Help: help})
-	m.register(g, name, help, "gauge", nil)
-	return g
-}
-
 func (m *Metrics) gaugeVec(name, help string, labels ...string) *prometheus.GaugeVec {
 	g := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: name, Help: help}, labels)
 	m.register(g, name, help, "gauge", labels)

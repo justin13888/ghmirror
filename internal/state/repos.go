@@ -12,7 +12,7 @@ import (
 // Status is the lifecycle state of a repository.
 type Status string
 
-// The statuses of docs/spec.md section 6.
+// The statuses of docs/spec/06-state.md.
 const (
 	// StatusPending: discovered, not synced successfully yet.
 	StatusPending Status = "pending"

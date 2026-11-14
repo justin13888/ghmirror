@@ -31,7 +31,7 @@ func (e *RateLimitError) Error() string {
 	return fmt.Sprintf("github: rate limited until %s", e.Until.UTC().Format(time.RFC3339))
 }
 
-// limiter is the global pause of docs/spec.md section 3.
+// limiter is the global pause of docs/spec/03-sync.md.
 type limiter struct {
 	mu     sync.Mutex
 	until  time.Time

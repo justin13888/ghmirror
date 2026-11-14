@@ -1,7 +1,6 @@
 //go:build unix
 
-// Package datadir owns the layout of the data directory (docs/spec.md
-// section 2): where things live, the session key, and the single-writer
+// Package datadir owns the layout of the data directory (docs/spec/02-data-layout.md): where things live, the session key, and the single-writer
 // lock.
 package datadir
 

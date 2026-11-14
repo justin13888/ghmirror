@@ -1,0 +1,38 @@
+# 10. Configuration
+
+Part of the [ghmirror specification](../spec.md); "section N" refers to the
+file of that number in this directory.
+
+Environment variables first; an optional YAML file (`GHM_CONFIG`) has the same
+keys in lower case without the prefix. Unknown YAML keys and unknown `GHM_*`
+variables are errors.
+
+| Variable | Required | Default |
+|---|---|---|
+| `GHM_APP_ID` | yes | |
+| `GHM_APP_KEY_FILE` | yes | |
+| `GHM_PUBLIC_URL` | yes | |
+| `GHM_OIDC_ISSUER` | yes | |
+| `GHM_OIDC_CLIENT_ID` | yes | |
+| `GHM_OIDC_CLIENT_SECRET_FILE` | no | unset (PKCE public client) |
+| `GHM_DATA_DIR` | no | `/data` |
+| `GHM_INCLUDE` / `GHM_EXCLUDE` | no | `*/*` / empty (comma-separated globs) |
+| `GHM_SKIP_ARCHIVED` / `GHM_SKIP_FORKS` | no | `false` |
+| `GHM_POLL_INTERVAL` | no | `2m` |
+| `GHM_WORKERS` | no | `4` |
+| `GHM_RETENTION` | no | `365d` |
+| `GHM_MIN_FREE` | no | `10%` |
+| `GHM_HTTP_ADDR` / `GHM_OPS_ADDR` | no | `:8080` / `:9090` |
+| `GHM_HEALTHCHECK_PING_URL` | no | unset |
+| `GHM_LOG_LEVEL` | no | `info` |
+| `GHM_GITHUB_URL` / `GHM_GITHUB_API_URL` | no | `https://github.com` / `https://api.github.com` |
+
+Value formats: durations are Go durations with an optional leading day count
+(`90s`, `2m`, `365d`, `1d12h`); `GHM_RETENTION` also accepts `forever`;
+`GHM_MIN_FREE` is a percentage (`10%`) or a size (`5GiB`, `500MB`), `0`
+disabling the guard; globs are lower-cased and must have the form
+`owner/repo`; in YAML the two glob settings, and only those, may be lists. Every problem is
+reported at once, naming the variable. Port `0` in a listen address lets the
+operating system choose; the bound address is logged. `refs-at`, `export` and
+`app-manifest` read only `GHM_DATA_DIR`, `GHM_LOG_LEVEL` and the two GitHub
+URLs: nothing else is required or validated, but unknown names are errors.

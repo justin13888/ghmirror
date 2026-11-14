@@ -1,4 +1,4 @@
--- Operational state only (docs/spec.md section 6). Deleting the database
+-- Operational state only (docs/spec/06-state.md). Deleting the database
 -- loses no history: discovery re-adopts repos/<id>.git on an empty one.
 -- Timestamps are Unix seconds; NULL means "never".
 

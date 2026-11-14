@@ -2,8 +2,7 @@
 
 // Package retention keeps the data volume within bounds: the disk guard
 // that pauses fetching when space runs low, and the pass that expires
-// archived history and removes long-orphaned repositories (docs/spec.md
-// section 5).
+// archived history and removes long-orphaned repositories (docs/spec/05-retention.md).
 package retention
 
 import (
