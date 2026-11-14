@@ -209,6 +209,9 @@ kubectl -n ghmirror exec ghmirror-0 -- ghmirror export <owner>/<repo> --at 2026-
 git clone repo.bundle
 ```
 
+A read-only restore works. Without `.ghmirror/state.db` name the repository
+by its GitHub ID, `'~<id>'`: its mirror is `repos/<id>.git`.
+
 ## Configuration
 
 Under `values` of the HelmRelease. Everything else has a comment in
