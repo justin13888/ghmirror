@@ -16,3 +16,10 @@ updates:
     groups:
       actions-patch-minor:
         update-types: [minor, patch]
+  # The Go and Alpine base images of Containerfile and of the end-to-end
+  # fakes' image.
+  - package-ecosystem: docker
+    directories: ["/", "/test/e2e/fakes"]
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 10
+    commit-message: { prefix: "build(deps)" }
