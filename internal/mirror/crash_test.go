@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ func crashScenario(e *env) (*fakeupstream.Repo, *Repo, map[string]string) {
 	u.Commit("a", "a")
 	u.AnnotatedTag("v1", c1, "v1")
 	u.Tag("v2", c1)
+	u.Tag("v3", c1)
 	r := e.repo(1)
 	e.sync(r, u)
 	prev := maps.Clone(e.live(r).Refs)
@@ -32,6 +34,7 @@ func crashScenario(e *env) (*fakeupstream.Repo, *Repo, map[string]string) {
 	u.Commit("a/b", "a/b")
 	u.AnnotatedTag("v1", c3, "v1 moved") // tag move
 	u.DeleteRef("refs/tags/v2")          // tag delete
+	u.Tag("v3", c3)                      // lightweight tag moved forwards along history
 	u.Commit("new", "new")               // create
 	u.SetHead("new")                     // default branch change
 	return u, r, prev
@@ -73,9 +76,11 @@ func (e *env) assertNothingLost(r *Repo, prev map[string]string) {
 		if live[name] == oid || seen[key{name, oid}] != "" {
 			continue
 		}
-		// Not live and not archived: only acceptable when the branch was
-		// fast-forwarded, so the tip is still part of live history.
-		if cur, ok := live[name]; ok {
+		// Not live and not archived: only acceptable when a branch was
+		// fast-forwarded, so the tip is still part of live history. A tag
+		// has no such excuse: any change of a tag must archive the old one,
+		// even a move forwards along history.
+		if cur, ok := live[name]; ok && strings.HasPrefix(name, headsPrefix) {
 			if _, err := e.run(r, "merge-base", "--is-ancestor", oid, cur); err == nil {
 				continue
 			}
@@ -139,6 +144,7 @@ func TestAcceptance_KillMidSync(t *testing.T) {
 		e.mustRun(r, "update-ref", "refs/heads/main", u.Rev("refs/heads/main"), prev["refs/heads/main"])
 		e.mustRun(r, "update-ref", "refs/heads/a/b", u.Rev("refs/heads/a/b"))
 		e.mustRun(r, "update-ref", "refs/tags/v1", u.Rev("refs/tags/v1"), prev["refs/tags/v1"])
+		e.mustRun(r, "update-ref", "refs/tags/v3", u.Rev("refs/tags/v3"), prev["refs/tags/v3"])
 
 		r = e.restart(1)
 		e.assertNothingLost(r, prev)
@@ -179,7 +185,10 @@ func TestAcceptance_KillMidSync(t *testing.T) {
 		e.assertLogComplete(r)
 	})
 
-	t.Run("mid-fetch", killMidFetch)
+	// Real kills of real git processes.
+	t.Run("mid-fetch", func(t *testing.T) { killMidFetch(t, sigkill, true) })
+	t.Run("mid-fetch-no-restart", func(t *testing.T) { killMidFetch(t, sigkill, false) })
+	t.Run("mid-fetch-cancelled", func(t *testing.T) { killMidFetch(t, cancelled, false) })
 	t.Run("stale-ref-lock", killInsideRefTransaction)
 }
 

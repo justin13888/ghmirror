@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,10 +133,27 @@ func TestInitWritesSpecConfig(t *testing.T) {
 	if got, want := r.Path(), filepath.Join(e.data, "repos", "42.git"); got != want {
 		t.Fatalf("path = %s, want %s", got, want)
 	}
-	for _, kv := range repoConfig {
-		if got := e.mustRun(r, "config", "get", "--local", kv[0]); got != kv[1] {
-			t.Errorf("%s = %q, want %q", kv[0], got, kv[1])
-		}
+	// docs/spec.md section 2, spelled out here so that dropping a setting
+	// from the code fails this test. gc.auto=0 and gc.pruneExpire=never in
+	// particular are what keeps git from ever deleting an object on its own.
+	want := []string{
+		"core.bare=true",
+		"core.filemode=true",
+		"core.fsync=committed,reference",
+		"core.logallrefupdates=false",
+		"core.repositoryformatversion=0",
+		"fetch.unpacklimit=1",
+		"gc.auto=0",
+		"gc.pruneexpire=never",
+		"maintenance.auto=false",
+		"uploadpack.allowfilter=true",
+		"uploadpack.allowreachablesha1inwant=true",
+		"uploadpack.hiderefs=refs/ghmirror/incoming",
+	}
+	got := strings.Split(e.mustRun(r, "config", "list", "--local"), "\n")
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("repository config =\n %s\nwant\n %s", strings.Join(got, "\n "), strings.Join(want, "\n "))
 	}
 	if got := e.mustRun(r, "rev-parse", "--is-bare-repository"); got != "true" {
 		t.Errorf("is-bare = %q", got)

@@ -56,6 +56,7 @@ type env struct {
 	t       *testing.T
 	data    string
 	layout  datadir.Layout
+	lock    *datadir.Lock
 	up      *fakeupstream.Server
 	git     *gitx.Runner
 	store   *Store
@@ -82,6 +83,14 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.layout = layout
+	if e.lock, err = layout.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if e.lock != nil && e.lock.Held() {
+			_ = e.lock.Release()
+		}
+	})
 	e.git = e.runner("")
 	e.reopen()
 	return e
@@ -115,6 +124,7 @@ func (e *env) reopen() {
 	store, err := NewStore(Options{
 		Root:    e.layout.Repos,
 		Git:     e.git,
+		Lock:    e.lock,
 		Clock:   e.clock,
 		Logger:  obs.NewLogger(e.logs, slog.LevelDebug),
 		Metrics: e.metrics,

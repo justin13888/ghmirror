@@ -31,6 +31,13 @@ type Repo struct {
 	store *Store
 	// sem is the per-repository mutex; a channel so waiting honours ctx.
 	sem chan struct{}
+	// removed is set, under the mutex, when the store deletes the
+	// repository; the handle is dead from then on.
+	removed bool
+	// dirty is set, under the mutex, when a mutating operation failed. A
+	// failure may mean a git child was killed and left lock or temporary
+	// files; the next mutating operation sweeps them before it starts.
+	dirty bool
 	// hook is a test seam: when non-nil it runs between sync steps, and an
 	// error from it aborts the sync right there, as a crash would.
 	hook func(Step) error
@@ -48,15 +55,50 @@ func (r *Repo) Path() string { return r.dir }
 // lock takes the repository mutex for a mutating operation. It is the one
 // gate every writer passes, so it is also where a read-only store refuses.
 func (r *Repo) lock(ctx context.Context) (func(), error) {
-	if r.store.readOnly {
+	if r.store.ReadOnly() {
 		return nil, ErrReadOnly
 	}
 	select {
 	case r.sem <- struct{}{}:
-		return func() { <-r.sem }, nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("mirror: waiting for repository %d: %w", r.id, ctx.Err())
 	}
+	if r.removed {
+		<-r.sem
+		return nil, fmt.Errorf("%w: %d was removed", ErrNotExist, r.id)
+	}
+	return func() { <-r.sem }, nil
+}
+
+// mutate runs one mutating operation under the repository mutex. Whenever
+// the previous one failed, stale lock and temporary files are swept first:
+// every git child of ours on this repository runs under this mutex and has
+// exited (gitx waits for the kill), so whatever is there is stale. Without
+// this a single killed fetch would block the repository until a restart.
+func (r *Repo) mutate(ctx context.Context, fn func() error) error {
+	unlock, err := r.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if r.dirty {
+		locks, tmp, err := r.sweep()
+		r.countSwept(locks, tmp)
+		if err != nil {
+			return fmt.Errorf("mirror: repository %d: %w", r.id, err)
+		}
+		r.dirty = false
+	}
+	if err := fn(); err != nil {
+		r.dirty = true
+		return err
+	}
+	return nil
+}
+
+func (r *Repo) countSwept(locks, tmp int) {
+	r.store.metrics.RecoveredFiles.WithLabelValues("lock").Add(float64(locks))
+	r.store.metrics.RecoveredFiles.WithLabelValues("tmp").Add(float64(tmp))
 }
 
 // git runs a command in the repository and returns its stdout.

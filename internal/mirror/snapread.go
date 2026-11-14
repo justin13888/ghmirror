@@ -42,7 +42,7 @@ type Snapshot struct {
 }
 
 // listSnapshots reads up to limit log entries, newest first (0: all).
-func (r *Repo) listSnapshots(ctx context.Context, tip string, limit int) ([]Snapshot, error) {
+func (r *Repo) listSnapshots(ctx context.Context, tip string, limit int, filter ...string) ([]Snapshot, error) {
 	if tip == "" {
 		return nil, nil
 	}
@@ -50,6 +50,7 @@ func (r *Repo) listSnapshots(ctx context.Context, tip string, limit int) ([]Snap
 	if limit > 0 {
 		args = append(args, "-n", strconv.Itoa(limit))
 	}
+	args = append(args, filter...)
 	args = append(args, "--end-of-options", tip)
 	res, err := r.store.git.Run(ctx, gitx.Cmd{Dir: r.dir, Args: args, MaxStdout: maxBatchOutput})
 	if err != nil {
@@ -80,17 +81,39 @@ func (r *Repo) listSnapshots(ctx context.Context, tip string, limit int) ([]Snap
 	return snaps, nil
 }
 
+// logTipOID resolves the snapshot log ref; "" when there is no log yet.
+func (r *Repo) logTipOID(ctx context.Context) (string, error) {
+	out, err := r.git(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", logRef+"^{commit}")
+	switch {
+	case err == nil:
+		return strings.TrimSpace(string(out)), nil
+	case gitx.ExitCode(err) == 1: // --quiet --verify: the ref does not exist
+		return "", nil
+	}
+	return "", fmt.Errorf("resolve snapshot log: %w", err)
+}
+
 // Snapshots lists the snapshot log, newest first, at most limit entries
-// (0: all). Every entry is listed even when retention has removed its
+// (0: all). With a limit, git stops walking the log after that many
+// commits. Every entry is listed even when retention has removed its
 // objects; those are marked Expired.
 func (r *Repo) Snapshots(ctx context.Context, limit int) ([]Snapshot, error) {
-	st, err := r.readState(ctx)
+	snaps, _, err := r.snapshots(ctx, limit)
 	if err != nil {
 		return nil, fmt.Errorf("mirror: repository %d: %w", r.id, err)
 	}
-	snaps, err := r.listSnapshots(ctx, st.logTip, limit)
+	return snaps, nil
+}
+
+// snapshots returns log entries with their ref maps, in the same order.
+func (r *Repo) snapshots(ctx context.Context, limit int, filter ...string) ([]Snapshot, []RefMap, error) {
+	tip, err := r.logTipOID(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("mirror: repository %d: %w", r.id, err)
+		return nil, nil, err
+	}
+	snaps, err := r.listSnapshots(ctx, tip, limit, filter...)
+	if err != nil {
+		return nil, nil, err
 	}
 	commits := make([]string, len(snaps))
 	for i, s := range snaps {
@@ -98,45 +121,32 @@ func (r *Repo) Snapshots(ctx context.Context, limit int) ([]Snapshot, error) {
 	}
 	refMaps, err := r.snapshotRefsBatch(ctx, commits)
 	if err != nil {
-		return nil, fmt.Errorf("mirror: repository %d: %w", r.id, err)
+		return nil, nil, err
 	}
 	missing, err := r.missingObjects(ctx, refMaps...)
 	if err != nil {
-		return nil, fmt.Errorf("mirror: repository %d: %w", r.id, err)
+		return nil, nil, err
 	}
 	for i := range snaps {
 		snaps[i].Expired = anyMissing(refMaps[i], missing)
 	}
-	return snaps, nil
+	return snaps, refMaps, nil
 }
 
 // RefsAt returns the live ref map as it was at time t: the map of the
-// newest snapshot dated at or before t, with that snapshot.
+// newest snapshot dated at or before t, with that snapshot. Git walks the
+// log from its tip only as far as that snapshot.
 func (r *Repo) RefsAt(ctx context.Context, t time.Time) (RefMap, Snapshot, error) {
-	st, err := r.readState(ctx)
+	// Commit dates strictly increase along the log, so the first commit
+	// git finds at or before t is the newest such.
+	snaps, refMaps, err := r.snapshots(ctx, 1, "--before=@"+strconv.FormatInt(t.Unix(), 10)+" +0000")
 	if err != nil {
 		return RefMap{}, Snapshot{}, fmt.Errorf("mirror: repository %d: %w", r.id, err)
 	}
-	snaps, err := r.listSnapshots(ctx, st.logTip, 0)
-	if err != nil {
-		return RefMap{}, Snapshot{}, fmt.Errorf("mirror: repository %d: %w", r.id, err)
-	}
-	// Dates strictly decrease along the list, so the first match is it.
-	i := sort.Search(len(snaps), func(i int) bool { return !snaps[i].Time.After(t) })
-	if i == len(snaps) {
+	if len(snaps) == 0 {
 		return RefMap{}, Snapshot{}, ErrBeforeFirstSnapshot
 	}
-	snap := snaps[i]
-	refs, err := r.snapshotRefs(ctx, snap.Commit)
-	if err != nil {
-		return RefMap{}, Snapshot{}, fmt.Errorf("mirror: repository %d: %w", r.id, err)
-	}
-	missing, err := r.missingObjects(ctx, refs)
-	if err != nil {
-		return RefMap{}, Snapshot{}, fmt.Errorf("mirror: repository %d: %w", r.id, err)
-	}
-	snap.Expired = anyMissing(refs, missing)
-	return refs, snap, nil
+	return refMaps[0], snaps[0], nil
 }
 
 // snapshotRefsBatch reads the ref maps of many snapshot commits with one

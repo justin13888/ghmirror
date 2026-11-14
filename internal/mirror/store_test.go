@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/ghmirror/internal/datadir"
 	"github.com/justin13888/ghmirror/internal/gitx"
 )
 
 func TestNewStoreValidation(t *testing.T) {
 	e := newEnv(t)
-	if _, err := NewStore(Options{Root: e.data}); err == nil {
+	if _, err := NewStore(Options{Root: e.layout.Repos}); err == nil {
 		t.Error("NewStore accepted a nil git runner")
 	}
 	if _, err := NewStore(Options{Root: filepath.Join(e.data, "missing"), Git: e.git}); err == nil {
@@ -31,6 +32,28 @@ func TestNewStoreValidation(t *testing.T) {
 	s, err := NewStore(Options{Root: filepath.Join(e.data, "repos"), Git: e.git})
 	if err != nil || s.clock == nil || s.log == nil || s.metrics == nil {
 		t.Fatalf("NewStore defaults: %+v, %v", s, err)
+	}
+	// Without the lock it is read-only; with it, writable.
+	if !s.ReadOnly() || e.store.ReadOnly() {
+		t.Fatalf("ReadOnly: lockless store %v, locked store %v", s.ReadOnly(), e.store.ReadOnly())
+	}
+	// The lock must be the one of this data directory, and still held.
+	other, err := datadir.Prepare(filepath.Join(t.TempDir(), "other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherLock, err := other.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStore(Options{Root: e.layout.Repos, Git: e.git, Lock: otherLock}); err == nil {
+		t.Error("NewStore accepted the lock of another data directory")
+	}
+	if err := otherLock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStore(Options{Root: other.Repos, Git: e.git, Lock: otherLock}); err == nil {
+		t.Error("NewStore accepted a released lock")
 	}
 }
 

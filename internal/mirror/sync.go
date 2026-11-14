@@ -60,35 +60,46 @@ func (r *Repo) Sync(ctx context.Context, remoteURL string, creds *gitx.Credentia
 	if err := checkRemoteURL(remoteURL); err != nil {
 		return SyncResult{}, err
 	}
-	unlock, err := r.lock(ctx)
+	var res SyncResult
+	err := r.mutate(ctx, func() error {
+		var err error
+		if res, err = r.sync(ctx, remoteURL, scopedTo(creds, remoteURL)); err != nil {
+			return fmt.Errorf("mirror: sync repository %d: %w", r.id, err)
+		}
+		return nil
+	})
 	if err != nil {
 		return SyncResult{}, err
-	}
-	defer unlock()
-	res, err := r.sync(ctx, remoteURL, creds)
-	if err != nil {
-		return SyncResult{}, fmt.Errorf("mirror: sync repository %d: %w", r.id, err)
 	}
 	return res, nil
 }
 
 func (r *Repo) sync(ctx context.Context, remoteURL string, creds *gitx.Credentials) (SyncResult, error) {
+	// Before anything else, make the log say what the live refs are. An
+	// earlier sync may have applied its changes and then failed to log
+	// them; if this sync moved the refs again first, that state would
+	// never be recorded and its discarded tips never named. The check is
+	// against a cached log tip, so it normally starts no git.
+	st, err := r.readState(ctx)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	caughtUp, err := r.reconcile(ctx, st, nil)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	if caughtUp != "" {
+		st.logTip = caughtUp
+	}
+
 	// Step 2: list upstream.
 	remote, err := r.lsRemote(ctx, remoteURL, creds)
 	if err != nil {
 		return SyncResult{}, err
 	}
 	// Step 3: compare with our own refs, never with the state DB.
-	st, err := r.readState(ctx)
-	if err != nil {
-		return SyncResult{}, err
-	}
 	if maps.Equal(remote.refs, st.live) && (remote.head == "" || remote.head == st.head) {
-		// Nothing to fetch. The log is still checked (against a cached
-		// tip, so normally without running git): an earlier sync may have
-		// failed between applying and logging.
-		snap, err := r.reconcile(ctx, st, nil)
-		return SyncResult{Snapshot: snap}, err
+		return SyncResult{Snapshot: caughtUp}, nil
 	}
 	if err := r.at(StepListed); err != nil {
 		return SyncResult{}, err
@@ -135,6 +146,9 @@ func (r *Repo) sync(ctx context.Context, remoteURL string, creds *gitx.Credentia
 	}
 	if res.Snapshot, err = r.reconcile(ctx, st, changes); err != nil {
 		return SyncResult{}, err
+	}
+	if res.Snapshot == "" {
+		res.Snapshot = caughtUp
 	}
 	if err := r.at(StepLogged); err != nil {
 		return SyncResult{}, err

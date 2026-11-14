@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/justin13888/ghmirror/internal/clock"
+	"github.com/justin13888/ghmirror/internal/datadir"
 	"github.com/justin13888/ghmirror/internal/gitx"
 	"github.com/justin13888/ghmirror/internal/obs"
 )
@@ -50,9 +51,11 @@ type Options struct {
 	Root string
 	// Git runs every git command.
 	Git *gitx.Runner
-	// ReadOnly makes every operation that changes a repository fail with
-	// ErrReadOnly. A process that did not get the writer lock sets it.
-	ReadOnly bool
+	// Lock is the held single-writer lock of the data directory Root
+	// belongs to. A store without one is read-only: every operation that
+	// changes a repository fails with ErrReadOnly. There is no other way
+	// to get a writable store, and the store keeps the lock alive.
+	Lock *datadir.Lock
 	// Clock supplies observation times; the wall clock when nil.
 	Clock   clock.Clock
 	Logger  *slog.Logger
@@ -62,12 +65,13 @@ type Options struct {
 // Store is the set of repositories under one root directory. It hands out
 // one *Repo per ID, so a repository's mutex is shared by every caller.
 type Store struct {
-	root     string
-	readOnly bool
-	git      *gitx.Runner
-	clock    clock.Clock
-	log      *slog.Logger
-	metrics  *obs.Metrics
+	root string
+	// lock is nil for a read-only store.
+	lock    *datadir.Lock
+	git     *gitx.Runner
+	clock   clock.Clock
+	log     *slog.Logger
+	metrics *obs.Metrics
 
 	mu    sync.Mutex
 	repos map[int64]*Repo
@@ -85,14 +89,22 @@ func NewStore(opts Options) (*Store, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("mirror: repository root %s is not a directory", opts.Root)
 	}
+	if k := opts.Lock; k != nil {
+		if !k.Held() {
+			return nil, errors.New("mirror: the writer lock has been released")
+		}
+		if k.Layout().Repos != filepath.Clean(opts.Root) {
+			return nil, fmt.Errorf("mirror: the writer lock is for %s, not for %s", k.Layout().Repos, opts.Root)
+		}
+	}
 	s := &Store{
-		root:     opts.Root,
-		readOnly: opts.ReadOnly,
-		git:      opts.Git,
-		clock:    opts.Clock,
-		log:      opts.Logger,
-		metrics:  opts.Metrics,
-		repos:    map[int64]*Repo{},
+		root:    filepath.Clean(opts.Root),
+		lock:    opts.Lock,
+		git:     opts.Git,
+		clock:   opts.Clock,
+		log:     opts.Logger,
+		metrics: opts.Metrics,
+		repos:   map[int64]*Repo{},
 	}
 	if s.clock == nil {
 		s.clock = clock.System{}
@@ -106,8 +118,9 @@ func NewStore(opts Options) (*Store, error) {
 	return s, nil
 }
 
-// ReadOnly reports whether the store refuses to change repositories.
-func (s *Store) ReadOnly() bool { return s.readOnly }
+// ReadOnly reports whether the store refuses to change repositories: it
+// was built without the writer lock, or the lock has since been released.
+func (s *Store) ReadOnly() bool { return s.lock == nil || !s.lock.Held() }
 
 func (s *Store) path(id int64) string {
 	return filepath.Join(s.root, strconv.FormatInt(id, 10)+".git")
@@ -152,7 +165,7 @@ func (s *Store) Init(ctx context.Context, id int64) (*Repo, error) {
 	if !errors.Is(err, ErrNotExist) {
 		return nil, err
 	}
-	if s.readOnly {
+	if s.ReadOnly() {
 		return nil, ErrReadOnly
 	}
 	dir := s.path(id)
@@ -209,7 +222,7 @@ func (s *Store) IDs() ([]int64, error) {
 // SweepTmp removes leftover <id>.git.tmp directories from interrupted
 // creations and removals. Only the single writer may call it.
 func (s *Store) SweepTmp() (int, error) {
-	if s.readOnly {
+	if s.ReadOnly() {
 		return 0, ErrReadOnly
 	}
 	s.mu.Lock()
@@ -236,7 +249,7 @@ func (s *Store) SweepTmp() (int, error) {
 // repositories orphaned longer than the window. The directory is renamed to
 // <id>.git.tmp first, so an interrupted removal is finished by SweepTmp.
 func (s *Store) Remove(ctx context.Context, id int64) error {
-	if s.readOnly {
+	if s.ReadOnly() {
 		return ErrReadOnly
 	}
 	r, err := s.Open(id)
@@ -261,6 +274,9 @@ func (s *Store) Remove(ctx context.Context, id int64) error {
 		return fmt.Errorf("mirror: retire repository %d: %w", id, err)
 	}
 	delete(s.repos, id)
+	// Anyone still holding this handle must not touch the directory that a
+	// later Init of the same ID creates: that repository has its own mutex.
+	r.removed = true
 	if err := os.RemoveAll(tmp); err != nil {
 		return fmt.Errorf("mirror: remove repository %d: %w", id, err)
 	}

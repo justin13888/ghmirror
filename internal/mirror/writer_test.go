@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -68,16 +69,22 @@ func secondProcess(data, upstreamURL string) (problems []string) {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	_, lockErr := l.Lock()
+	// The real wiring: ask for the lock, build the store with whatever
+	// came back. Not getting the lock is the only way to end up read-only,
+	// and getting it the only way to end up writable.
+	lock, lockErr := l.Lock()
 	refuse("taking the writer lock", lockErr, datadir.ErrLocked)
 
 	git, err := gitx.New(gitx.Options{Home: l.Home, TmpDir: l.Tmp, ExtraEnv: []string{"GORACE=atexit_sleep_ms=0"}})
 	if err != nil {
 		return append(problems, err.Error())
 	}
-	store, err := NewStore(Options{Root: l.Repos, Git: git, ReadOnly: errors.Is(lockErr, datadir.ErrLocked)})
+	store, err := NewStore(Options{Root: l.Repos, Git: git, Lock: lock})
 	if err != nil {
 		return append(problems, err.Error())
+	}
+	if !store.ReadOnly() {
+		fail("a second process got a writable store")
 	}
 	r, err := store.Open(1)
 	if err != nil {
@@ -137,12 +144,8 @@ func helperProcess(t *testing.T, role, data, url string) *exec.Cmd {
 }
 
 func TestAcceptance_SingleWriter(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t) // takes the writer lock and builds the store with it
 	ctx := context.Background()
-	lock, err := e.layout.Lock()
-	if err != nil {
-		t.Fatal(err)
-	}
 	st, err := state.Open(ctx, e.layout.StateDB)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +168,25 @@ func TestAcceptance_SingleWriter(t *testing.T) {
 	}
 	u.Commit("main", "three: something for the second process to try to sync")
 
-	// A real second process, while we hold the lock.
+	// Nothing but the store refers to the lock any more. It must survive
+	// that: a lock that the garbage collector can take away is no lock.
+	e.lock = nil
+	for range 5 {
+		runtime.GC()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := e.layout.Lock(); !errors.Is(err, datadir.ErrLocked) {
+		t.Fatalf("a second handle in the writer process got the lock: %v", err)
+	}
+	second, err := NewStore(Options{Root: e.layout.Repos, Git: e.git})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Init(ctx, 2); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("a store built without the lock created a repository: %v", err)
+	}
+
+	// A real second process, while the first holds the lock.
 	refsBefore := e.mustRun(r, "for-each-ref")
 	rowBefore, err := st.GetRepo(ctx, 1)
 	if err != nil {
@@ -191,10 +212,18 @@ func TestAcceptance_SingleWriter(t *testing.T) {
 	e.sync(r, u)
 	e.assertMirrors(r, u)
 
-	// The lock dies with its holder, however it dies.
-	if err := lock.Release(); err != nil {
+	// Releasing the lock ends the store's time as the writer...
+	if err := e.store.lock.Release(); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.Sync(ctx, u.URL(), e.creds); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("Sync after the lock was released: %v", err)
+	}
+	if !e.store.ReadOnly() {
+		t.Fatal("the store still claims to be the writer")
+	}
+
+	// ...and the lock dies with its holder, however it dies.
 	holder := helperProcess(t, "lock-holder", e.data, "")
 	stdin, err := holder.StdinPipe()
 	if err != nil {

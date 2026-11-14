@@ -19,6 +19,22 @@ var remoteEnv = []string{
 	"GIT_HTTP_LOW_SPEED_TIME=120",
 }
 
+// remoteConfig stops git from following an HTTP redirect: the credentials
+// are for the configured origin, and a redirect is how they would be asked
+// for by somewhere else. (The askpass helper refuses other origins too.)
+var remoteConfig = []string{"http.followRedirects=false"}
+
+// scopedTo returns the credentials restricted to the origin of the remote
+// URL, whatever origin the caller put in.
+func scopedTo(creds *gitx.Credentials, remoteURL string) *gitx.Credentials {
+	if creds == nil {
+		return nil
+	}
+	c := *creds
+	c.Origin = gitx.Origin(remoteURL)
+	return &c
+}
+
 // fetchRefspecs stage upstream's branches and tags under the hidden
 // incoming namespace; live refs are only touched by the apply step.
 var fetchRefspecs = []string{
@@ -60,6 +76,7 @@ func (r *Repo) lsRemote(ctx context.Context, remoteURL string, creds *gitx.Crede
 			"HEAD", "refs/heads/*", "refs/tags/*",
 		},
 		Env:     remoteEnv,
+		Config:  remoteConfig,
 		Creds:   creds,
 		Timeout: lsRemoteTimeout,
 	})
@@ -121,6 +138,7 @@ func (r *Repo) fetch(ctx context.Context, remoteURL string, creds *gitx.Credenti
 		Dir:     r.dir,
 		Args:    args,
 		Env:     remoteEnv,
+		Config:  remoteConfig,
 		Creds:   creds,
 		Timeout: fetchTimeout,
 	})
