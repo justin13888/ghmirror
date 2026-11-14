@@ -24,8 +24,9 @@ become label values.
 
 Things worth alerting on:
 
-- `ghmirror_recovery_removed_files_total` increasing: the process is being
-  killed while it works.
+- `ghmirror_recovery_removed_files_total` increasing: git children are being
+  killed while they work (at startup, or before the operation that follows a
+  failed one).
 - `rate(ghmirror_git_command_duration_seconds_count{outcome="error"}[15m])`
   staying high for `command="fetch"`: upstream or credentials are failing.
 - `ghmirror_sync_ref_changes_total{kind="force"}` or `{kind="delete"}`

@@ -77,11 +77,14 @@ collected IDs equals `total_count`; an incomplete listing changes nothing.
 Per repository, every `poll_interval` (default 2m) on `workers` (default 4)
 goroutines, holding that repository's mutex:
 
-1. If the disk guard is tripped (section 5), skip.
+1. If the disk guard is tripped (section 5), skip. Otherwise, if the previous
+   operation on this repository failed, first remove stale lock and temporary
+   files (the startup sweep below): a failure may mean a git child was killed.
+   Then run step 7, so that changes an earlier sync applied but did not log
+   are recorded before the refs move again.
 2. `git ls-remote --symref <url> HEAD 'refs/heads/*' 'refs/tags/*'`.
 3. Compare with the repository's own live refs and HEAD (never with the state
-   DB). Equal: run step 7 (a comparison against a cached log tip, normally
-   without starting git), record success and stop.
+   DB). Equal: record success and stop.
 4. `git fetch --no-tags --prune --force --no-write-fetch-head` into
    `refs/ghmirror/incoming/{heads,tags}/*`. Never `--atomic`.
 5. Plan = diff(live refs, staged refs). A head update is a fast-forward when
@@ -119,11 +122,19 @@ Credentials: the App JWT is RS256, `iat` 60s in the past, `exp` 9 minutes
 ahead. Installation tokens are cached and refreshed 10 minutes before expiry; a
 401 from git or the API forces one refresh and one retry. The token reaches git
 only through `GIT_ASKPASS` (the ghmirror binary re-executed with a marker
-variable) and the child's environment. It never appears in a URL, argv, git
+variable) and the child's environment. The helper answers a prompt only when
+the URL in it has the scheme and host of the configured remote, and upstream
+commands run with `http.followRedirects=false`, so a redirect to another host
+gets no credential. It never appears in a URL, argv, git
 config, a log line, a span attribute or an error string. Git children get an
 allowlisted environment (no inherited `GIT_TRACE*`, `GIT_CURL_VERBOSE`), empty
-system/global config, `GIT_TERMINAL_PROMPT=0`, their own process group, and are
-killed as a group on cancellation. Commands that talk to upstream run with
+system/global config, `GIT_TERMINAL_PROMPT=0`, and their own process group. On
+cancellation or timeout the group gets SIGTERM, so git removes its lock files,
+and SIGKILL if it is still there after a grace period. A command on a
+repository runs with `GIT_DIR` set to it (and `safe.directory` for it), so git
+never discovers another repository: a damaged mirror is an error, not a reason
+to operate on an enclosing repository, and a volume owned by another UID is
+not refused. Commands that talk to upstream run with
 `GIT_ALLOW_PROTOCOL=http:https`; the remote URL must be a plain http(s) URL
 without credentials. Git 2.46 or newer is required.
 
@@ -159,7 +170,8 @@ because `git bundle create` can only name refs that exist in the repository.
 
 - Live upstream history is never pruned.
 - `retention` (default `365d`; `forever` disables): daily, per repository under
-  its mutex, delete archive refs whose timestamp is older than the window; if
+  its mutex, delete archive refs whose timestamp is older than the window
+  (strictly before `now - retention`; one archived exactly then is kept); if
   any were deleted, reclaim with `git repack -a -d` and
   `git prune --expire=now`, then rewrite the commit graph if there is one.
   This is the only code path that deletes objects. A marker file in the
@@ -187,7 +199,9 @@ Migrations are embedded and applied at start. Only the process holding
 `<data>/.ghmirror/lock` syncs, maintains or prunes; a second process serves
 read-only: it opens the state DB query-only (and refuses to start on a schema
 version it does not expect) and its repository store rejects every mutating
-operation.
+operation. A writable repository store can only be built from the held lock,
+which it keeps alive; a store built without one is read-only, and one whose
+lock has been released becomes read-only.
 
 ## 7. HTTP interface (public port, default `:8080`)
 
@@ -290,7 +304,7 @@ Value formats: durations are Go durations with an optional leading day count
 (`90s`, `2m`, `365d`, `1d12h`); `GHM_RETENTION` also accepts `forever`;
 `GHM_MIN_FREE` is a percentage (`10%`) or a size (`5GiB`, `500MB`), `0`
 disabling the guard; globs are lower-cased and must have the form
-`owner/repo`; in YAML the two glob settings may be lists. Every problem is
+`owner/repo`; in YAML the two glob settings, and only those, may be lists. Every problem is
 reported at once, naming the variable.
 
 ## 11. Packages
