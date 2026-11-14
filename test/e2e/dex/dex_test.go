@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -24,10 +25,6 @@ import (
 )
 
 const (
-	// dexImage is pinned by tag and digest; Dependabot does not see it, so
-	// bump it by hand.
-	dexImage = "ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab"
-
 	clientID     = "ghmirror"
 	clientSecret = "dex-interop-client-secret" //nolint:gosec // G101: a fixture for a throwaway Dex
 	email        = "ada@example.com"
@@ -135,6 +132,21 @@ func TestDexSignIn(t *testing.T) {
 	}
 }
 
+// dexImage is the image of the Containerfile next to this test, pinned by
+// tag and digest and kept current by Dependabot.
+func dexImage(t *testing.T) string {
+	t.Helper()
+	body, err := os.ReadFile("Containerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^FROM (\S+:\S+@sha256:[a-f0-9]{64})$`).FindSubmatch(body)
+	if m == nil {
+		t.Fatal("Containerfile has no FROM line pinned by tag and digest")
+	}
+	return string(m[1])
+}
+
 func containerEngine(t *testing.T) string {
 	t.Helper()
 	if engine := os.Getenv("CONTAINER_ENGINE"); engine != "" {
@@ -198,7 +210,7 @@ staticPasswords:
 	out, err := exec.CommandContext(ctx, engine, "run", "--detach", "--rm", "--name", name, "--user", "0:0",
 		"--publish", fmt.Sprintf("127.0.0.1:%d:5556", port),
 		"--volume", file+":/etc/dex/config.yaml:ro,Z",
-		dexImage, "dex", "serve", "/etc/dex/config.yaml").CombinedOutput()
+		dexImage(t), "dex", "serve", "/etc/dex/config.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%s run dex: %v\n%s", engine, err, out)
 	}

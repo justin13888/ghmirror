@@ -1,0 +1,4 @@
+# The Dex that `mise run e2e:dex` signs in against (dex_test.go reads the
+# image reference from the FROM line). It lives in a Containerfile so that
+# Dependabot keeps the tag and digest current; nothing is built from it.
+FROM ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab

@@ -20,6 +20,7 @@ spec:
         existingSecret: ghmirror-oidc
     exclude: ["acme/secret-*"]
     pollInterval: 5s
+    imagePullSecrets: null
     # The volume is a directory on the node's disk, which on a CI runner is
     # often more than 90% full: the default guard (10% free) would pause
     # every sync.
@@ -48,4 +49,5 @@ spec:
           ports:
             - {port: 8080, protocol: TCP}
             - {port: 8081, protocol: TCP}
-            - {port: 8083, protocol: TCP}
+    # The OIDC provider's port (8083) is opened by the chart itself, from
+    # oidc.issuer.

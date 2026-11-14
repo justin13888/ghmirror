@@ -66,9 +66,34 @@ pod_ready() {
   [ "$(k get pod ghmirror-0 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]
 }
 
+# check_image <image> <version>: the image by itself, before any cluster
+# sees it: who it runs as, that its root can be read-only, its init process,
+# and that exit codes come through.
+check_image() {
+  step "the image runs as 65532 on a read-only root, behind tini"
+  local image="$1" version="$2" out status
+  out="$("$CONTAINER_ENGINE" run --rm --read-only "$image" version)"
+  [ "$out" = "ghmirror $version" ] || fail "'$image version' printed '$out', want 'ghmirror $version'"
+  status=0
+  "$CONTAINER_ENGINE" run --rm --read-only "$image" no-such-command >/dev/null 2>&1 || status=$?
+  [ "$status" = 2 ] || fail "a usage error exited $status through the entrypoint, want 2"
+  out="$("$CONTAINER_ENGINE" run --rm --read-only --entrypoint /sbin/tini "$image" -- sh -c 'id -u; id -g; cat /proc/1/comm; touch /probe 2>/dev/null || echo read-only; git --version')"
+  case "$out" in
+    "65532"$'\n'"65532"$'\n'"tini"$'\n'"read-only"$'\n'"git version "*) ;;
+    *) fail "inside the image: '$out', want UID 65532, GID 65532, PID 1 tini, a read-only root and git" ;;
+  esac
+  out="$("$CONTAINER_ENGINE" inspect --format '{{json .Config.Entrypoint}} {{index .Config.Labels "org.opencontainers.image.licenses"}} {{.Config.User}}' "$image")"
+  [ "$out" = '["/sbin/tini","--","/usr/local/bin/ghmirror"] AGPL-3.0-only 65532:65532' ] || fail "image configuration: $out"
+}
+
 check_flux_ready() {
   step "wait for the OCIRepository, the HelmRelease and the pod"
   k wait ocirepository/ghmirror --for=condition=Ready --timeout=180s
+  # The README's `semver: "0.x"` selected the chart the test pushed.
+  local revision
+  revision="$(k get ocirepository ghmirror -o jsonpath='{.status.artifact.revision}')"
+  case "$revision" in 0.1.0@*) ;; *) fail "the OCIRepository resolved '$revision', want 0.1.0@<digest>" ;; esac
+  [ "$(k get ocirepository ghmirror -o jsonpath='{.spec.ref.semver}')" = 0.x ] || fail "the OCIRepository does not use the README's semver selector"
   k wait helmrelease/ghmirror --for=condition=Ready --timeout=600s
   k rollout status statefulset/ghmirror --timeout=300s
   k wait pod/ghmirror-0 --for=condition=Ready --timeout=120s
@@ -121,6 +146,22 @@ check_network_policy() {
     fail "a pod outside networkPolicy.opsFrom reached the ops port"
   fi
   [ "$(ops /healthz)" = ok ] || fail "the pod inside networkPolicy.opsFrom cannot reach the ops port"
+}
+
+# SIGTERM to PID 1 (tini) must reach ghmirror, which shuts down cleanly, and
+# its exit code must be the container's.
+check_sigterm_through_init() {
+  step "SIGTERM reaches ghmirror through the init process and it exits 0"
+  [ "$(k exec ghmirror-0 -- cat /proc/1/comm)" = tini ] || fail "PID 1 in the pod is not tini"
+  k exec ghmirror-0 -- kill -TERM 1
+  restarted() {
+    [ "$(k get pod ghmirror-0 -o jsonpath='{.status.containerStatuses[0].restartCount}')" = 1 ] && pod_ready
+  }
+  wait_until 180 "the container to restart after SIGTERM" restarted
+  local code
+  code="$(k get pod ghmirror-0 -o jsonpath='{.status.containerStatuses[0].lastState.terminated.exitCode}')"
+  [ "$code" = 0 ] || fail "ghmirror exited $code after SIGTERM, want 0"
+  wait_until 180 "a completed sync cycle after the SIGTERM restart" completed_cycle
 }
 
 check_restart_keeps_data() {

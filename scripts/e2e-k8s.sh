@@ -17,7 +17,9 @@ cluster="${E2E_CLUSTER:-ghmirror-e2e}"
 registry_port="${E2E_REGISTRY_PORT:-5111}"
 log_dir="${E2E_LOG_DIR:-e2e-k8s-logs}"
 k3s_image="docker.io/rancher/k3s:v1.37.2-k3s1"
-chart_version="0.0.0-e2e"
+# The version release-please gives the first release (release-please-config.json):
+# the README's `semver: "0.x"` has to select it.
+chart_version="0.1.0"
 ns=ghmirror
 work="$(mktemp -d)"
 export KUBECONFIG="$work/kubeconfig"
@@ -93,6 +95,7 @@ echo "registry: $registry_host (host), $registry_node (nodes), $registry_pod (po
 step "build and push the images"
 VERSION=v$chart_version scripts/image.sh Containerfile "$registry_host/ghmirror:e2e"
 scripts/image.sh test/e2e/fakes/Containerfile "$registry_host/ghmirror-fakes:e2e"
+check_image "$registry_host/ghmirror:e2e" "v$chart_version"
 "$CONTAINER_ENGINE" push "${push_flags[@]}" "$registry_host/ghmirror:e2e"
 "$CONTAINER_ENGINE" push "${push_flags[@]}" "$registry_host/ghmirror-fakes:e2e"
 
@@ -123,7 +126,7 @@ if ! grep -q "kind: OCIRepository" "$work/flux/flux.yaml" || ! grep -q "kind: He
 fi
 for f in kustomization.yaml ocirepository-patch.yaml helmrelease-patch.yaml; do
   sed -e "s|__REGISTRY_POD__|$registry_pod|g" -e "s|__REGISTRY_NODE__|$registry_node|g" \
-    -e "s|__CHART_VERSION__|$chart_version|g" "test/e2e/k8s/flux/$f" >"$work/flux/$f"
+    "test/e2e/k8s/flux/$f" >"$work/flux/$f"
 done
 kubectl apply -k "$work/flux"
 
@@ -132,6 +135,7 @@ check_flux_ready
 check_first_cycle
 check_storage_and_hardening
 check_network_policy
+check_sigterm_through_init
 check_restart_keeps_data
 check_upgrade_through_flux
 check_public_server
