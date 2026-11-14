@@ -38,23 +38,32 @@ func NewFilter(include, exclude []string, skipArchived, skipForks bool) (Filter,
 	return f, nil
 }
 
-// Match reports whether a repository is mirrored. It fails closed: a
-// pattern that cannot be evaluated excludes when it is an exclude pattern
-// and does not include when it is an include pattern.
+// Match reports whether a repository is mirrored.
 func (f Filter) Match(fullName string, archived, fork bool) bool {
-	if (archived && f.skipArchived) || (fork && f.skipForks) {
-		return false
+	return f.Reason(fullName, archived, fork) == ""
+}
+
+// Reason says why a repository is not mirrored, for `ghmirror check`; ""
+// when it is. It fails closed: a pattern that cannot be evaluated excludes
+// when it is an exclude pattern and does not include when it is an include
+// pattern.
+func (f Filter) Reason(fullName string, archived, fork bool) string {
+	switch {
+	case archived && f.skipArchived:
+		return "archived, and skip_archived is set"
+	case fork && f.skipForks:
+		return "a fork, and skip_forks is set"
 	}
 	name := strings.ToLower(fullName)
 	for _, p := range f.exclude {
 		if ok, err := path.Match(p, name); ok || err != nil {
-			return false
+			return "excluded by " + p
 		}
 	}
 	for _, p := range f.include {
 		if ok, err := path.Match(p, name); ok && err == nil {
-			return true
+			return ""
 		}
 	}
-	return false
+	return "matches no include glob"
 }

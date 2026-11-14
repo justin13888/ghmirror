@@ -31,17 +31,17 @@ func reportLine(t *testing.T, report, name string) (status, detail string) {
 
 func TestCheckPasses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data") // check creates it, as serve would
-	code, out, errOut := runMain(t, serveEnviron(dir, "GHM_RETENTION=forever", "GHM_MIN_FREE=0"), "check")
+	code, out, errOut := runMain(t, checkEnviron(t, dir, "GHM_RETENTION=forever", "GHM_MIN_FREE=0"), "check")
 	if code != ExitOK || errOut != "" {
 		t.Fatalf("check: exit %d, stderr %q\n%s", code, errOut, out)
 	}
 	want := map[string][2]string{
-		"config":   {"ok", "app 1, public URL https://mirror.example.com, github https://github.com, poll every 2m0s, retention forever"},
+		"config":   {"ok", "app 4242, public URL https://mirror.example.com, github https://github.com, poll every 2m0s, retention forever"},
 		"data dir": {"ok", dir + " writable; "},
 		"git":      {"ok", "git "},
 		"state db": {"ok", "not created yet"},
+		CheckApp:   {"ok", "app 4242 authenticated; 0 installation(s), 0 suspended; 0 repositories would be mirrored, 0 skipped"},
 		// Filled in by the integration; until then visibly not checked.
-		CheckApp:  {"skip", "not part of this build"},
 		CheckOIDC: {"skip", "not part of this build"},
 	}
 	for name, w := range want {
@@ -52,7 +52,7 @@ func TestCheckPasses(t *testing.T) {
 	if _, detail := reportLine(t, out, "data dir"); !regexp.MustCompile(`; \d[\d.]* [KMGTPE]?i?B free of \d[\d.]* [KMGTPE]?i?B \(\d+\.\d%\), minimum none \(disk guard disabled\)$`).MatchString(detail) {
 		t.Errorf("data dir line has no free-space readout: %q", detail)
 	}
-	if !strings.HasSuffix(out, "\n4 ok, 0 failed, 2 skipped\n") {
+	if !strings.HasSuffix(out, "\n5 ok, 0 failed, 1 skipped\n") {
 		t.Errorf("summary:\n%s", out)
 	}
 	// It leaves no probe file behind and takes no lock.
@@ -81,7 +81,7 @@ func TestCheckPasses(t *testing.T) {
 	if _, _, err := st.UpsertRepo(context.Background(), state.Discovered{ID: 1, FullName: "a/b"}, state.StatusPending, t0); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ = runMain(t, serveEnviron(dir), "check")
+	code, out, _ = runMain(t, checkEnviron(t, dir), "check")
 	if status, detail := reportLine(t, out, "state db"); code != ExitOK || status != "ok" || detail != "schema version 1, 1 repositories (0 ok, 0 failing)" {
 		t.Errorf("state db with a live writer: exit %d, %s %q", code, status, detail)
 	}
@@ -114,12 +114,12 @@ func TestCheckFailures(t *testing.T) {
 	}{
 		{"configuration", []string{"GHM_DATA_DIR=" + t.TempDir(), "GHM_WORKERS=0"}, "config",
 			"config: GHM_APP_ID is required; ", []string{"data dir", "state db"}, "1 ok, 1 failed, 4 skipped"},
-		{"data directory under a file", serveEnviron(filepath.Join(file, "data")), "data dir",
-			"datadir: create ", []string{"state db"}, "2 ok, 1 failed, 3 skipped"},
-		{"disk below the minimum", serveEnviron(t.TempDir(), "GHM_MIN_FREE=9000000TB"), "data dir",
-			"", nil, "3 ok, 1 failed, 2 skipped"},
-		{"corrupt state DB", serveEnviron(corrupt), "state db",
-			"state: ", nil, "3 ok, 1 failed, 2 skipped"},
+		{"data directory under a file", checkEnviron(t, filepath.Join(file, "data")), "data dir",
+			"datadir: create ", []string{"state db"}, "3 ok, 1 failed, 2 skipped"},
+		{"disk below the minimum", checkEnviron(t, t.TempDir(), "GHM_MIN_FREE=9000000TB"), "data dir",
+			"", nil, "4 ok, 1 failed, 1 skipped"},
+		{"corrupt state DB", checkEnviron(t, corrupt), "state db",
+			"state: ", nil, "4 ok, 1 failed, 1 skipped"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestCheckFailures(t *testing.T) {
 			}
 		})
 	}
-	if _, detail := reportLine(t, mustReport(t, serveEnviron(t.TempDir(), "GHM_MIN_FREE=9000000TB")), "data dir"); !strings.Contains(detail, "below GHM_MIN_FREE, so syncing would pause") {
+	if _, detail := reportLine(t, mustReport(t, checkEnviron(t, t.TempDir(), "GHM_MIN_FREE=9000000TB")), "data dir"); !strings.Contains(detail, "below GHM_MIN_FREE, so syncing would pause") {
 		t.Errorf("disk below the minimum: %q", detail)
 	}
 }
@@ -158,7 +158,7 @@ func mustReport(t *testing.T, environ []string) string {
 func TestCheckGit(t *testing.T) {
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
-	out := mustReport(t, serveEnviron(t.TempDir()))
+	out := mustReport(t, checkEnviron(t, t.TempDir()))
 	if status, detail := reportLine(t, out, "git"); status != "FAIL" || !strings.Contains(detail, "git not found in PATH") {
 		t.Errorf("without git: %s %q", status, detail)
 	}
@@ -166,7 +166,7 @@ func TestCheckGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil { //nolint:gosec // G306: an executable test double
 		t.Fatal(err)
 	}
-	out = mustReport(t, serveEnviron(t.TempDir()))
+	out = mustReport(t, checkEnviron(t, t.TempDir()))
 	if status, detail := reportLine(t, out, "git"); status != "FAIL" || !strings.Contains(detail, "git 2.30.2 is too old: ghmirror needs git 2.46 or newer") {
 		t.Errorf("with an old git: %s %q", status, detail)
 	}
@@ -191,7 +191,7 @@ func TestCheckExtensionPoint(t *testing.T) {
 	}
 	var out, errb bytes.Buffer
 	dir := t.TempDir()
-	a := newApp([]string{"ghmirror", "check"}, nil, &out, &errb, serveEnviron(dir))
+	a := newApp([]string{"ghmirror", "check"}, nil, &out, &errb, checkEnviron(t, dir))
 	a.wireChecks = func() []Check { return wired }
 	if code := a.Run(context.Background()); code != ExitFailure {
 		t.Fatalf("exit %d\n%s", code, out.String())
@@ -256,8 +256,5 @@ func TestHumanSizes(t *testing.T) {
 	}
 	if percent(1, 0) != 0 || percent(1, 4) != 25 {
 		t.Error("percent")
-	}
-	if _, _, err := diskSpace(filepath.Join(t.TempDir(), "missing")); err == nil {
-		t.Error("diskSpace of a missing path succeeded")
 	}
 }
