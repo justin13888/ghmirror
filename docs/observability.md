@@ -1,14 +1,28 @@
 # Observability
 
-What ghmirror reports about itself, and what to alert on. `internal/obs` owns
-all of it; a test fails when the metrics table below and the code disagree.
+What ghmirror reports about itself and what to alert on. Settings are named
+by their environment variable; the chart value is the same name in camel
+case (`GHM_MIN_FREE` is `minFree`).
+
+With the chart and the Prometheus Operator nothing here has to be written by
+hand:
+
+| Chart value | Effect |
+|---|---|
+| `serviceMonitor.enabled` | Scrape the ops port (job `ghmirror`); `serviceMonitor.labels` for your Prometheus' selector |
+| `prometheusRule.enabled` | Install every alert below; `prometheusRule.labels` likewise |
+| `prometheusRule.alertLabels` | Extra labels on every alert, for routing |
+| `prometheusRule.cycleStaleSeconds` | Threshold of `GhmirrorNoCompletedCycle`; default three poll intervals, at least 900 |
+| `networkPolicy.opsFrom` | Who may reach the ops port when `networkPolicy.enabled`; must name Prometheus |
+| `otlp.endpoint` | Send traces |
+| `healthcheckPingUrl` | Requested after every completed sync cycle: a dead man's switch outside the cluster |
 
 ## The ops port
 
-`GHM_OPS_ADDR` (default `:9090`) is a second listener, separate from the
-public one. It is **unauthenticated**: expose it to the kubelet and to
-Prometheus, never to users. It serves exactly three paths (`GET`/`HEAD`);
-everything else is `404`.
+`GHM_OPS_ADDR` (default `:9090`; in the chart the Service `<release>-ops`) is
+a second listener, separate from the public one. It is **unauthenticated**:
+expose it to the kubelet and to Prometheus, never to users. It serves three
+paths and nothing else.
 
 | Path | Answers | Use as |
 |---|---|---|
@@ -22,26 +36,15 @@ everything else is `404`.
 
 Readiness checks: `startup` (every service has started), `state_db` (the
 state database answers) and `public_listener` (the public port accepts
-connections). Each check has 5 seconds. The ops port opens first, so
-`/healthz` answers while the process waits for the writer lock and runs
-startup recovery; `/readyz` is `503` until that is done. Sync freshness is
-deliberately not a check: a mirror that is behind still serves what it has,
-and taking it out of rotation would only add an outage.
-
-On SIGTERM or SIGINT the process stops its services in reverse start order
-(public server first, ops server last, so probes and a final scrape still
-work during the drain), within 20 seconds, then flushes traces (2 seconds at
-most; an unreachable collector costs a warning, nothing else), closes the
-state DB and releases the writer lock. It exits `0` after a clean shutdown
-and `1` if a service failed or did not stop in time; in the latter case it
-keeps the writer lock until the process is gone. A second signal kills it at
-once.
+connections). Sync freshness is deliberately not one: a mirror that is
+behind still serves what it has. `/healthz` answers from the first moment,
+also while startup recovery runs.
 
 Exactly one process mirrors: the one holding the writer lock
 (`ghmirror_writer 1`). A process that cannot get the lock within 60 seconds
-of starting serves read-only (`ghmirror_writer 0`), looks again every 30
-seconds, and exits non-zero as soon as the lock is free so that it is
-restarted as the writer.
+serves read-only (`ghmirror_writer 0`) and exits as soon as the lock is
+free, to be restarted as the writer. The process exits `0` after a clean
+shutdown and `1` if a service failed or did not stop within 20 seconds.
 
 ## Metrics
 
@@ -80,43 +83,43 @@ restarted as the writer.
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never
-become label values. The `route` label is a route template of
-`docs/spec/07-http.md` (or `other`), never a request path. `/metrics` also carries the standard Go runtime (`go_*`)
-and process (`process_*`) collectors.
+become label values. The `route` label is a route template such as
+`/{repo}/-/tree/{rev}/{path}` (or `other`), never a request path. `/metrics`
+also carries the standard Go runtime (`go_*`) and process (`process_*`)
+collectors.
 
 ## What to alert on
 
-The expressions assume the scrape job is called `ghmirror`.
+These are the rules `prometheusRule.enabled` installs, with their names and
+severities. The expressions assume the scrape job is called `ghmirror`.
 
-| Alert | Expression | Means |
-|---|---|---|
-| Down | `up{job="ghmirror"} == 0 or absent(up{job="ghmirror"})` for 5m | The process is gone, was never scheduled (a Pending pod, a volume that cannot attach) or the ops port is unreachable. |
-| Restarting | `changes(process_start_time_seconds{job="ghmirror"}[1h]) > 2` | Crash loop: read the last `ERROR` log record before each exit. |
-| Nobody is mirroring | `max(ghmirror_writer{job="ghmirror"}) == 0` for 10m | Every process serves read-only: the writer lock is held by something that is not mirroring (a stuck old process, a stale lock on a network filesystem). |
-| Fetches failing | `sum(rate(ghmirror_git_command_duration_seconds_count{command=~"fetch\|ls-remote",outcome="error"}[15m])) / sum(rate(ghmirror_git_command_duration_seconds_count{command=~"fetch\|ls-remote"}[15m])) > 0.2` for 30m | Upstream, the network or the App's credentials are failing for many repositories. |
-| Git being killed | `increase(ghmirror_recovery_removed_files_total{kind=~"lock\|tmp"}[1h]) > 0` | Git children died mid-operation (OOM kill, node eviction, timeout). Nothing is lost; find out what kills them. |
-| Maintenance failing | `increase(ghmirror_maintenance_runs_total{outcome="error"}[1d]) > 0` | Repositories are not being repacked; disk use and clone times grow. |
-| Volume above 80% | `kubelet_volume_stats_used_bytes{persistentvolumeclaim="ghmirror-data"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim="ghmirror-data"} > 0.8` | Grow the volume before the disk guard (`GHM_MIN_FREE`) pauses syncing. Outside Kubernetes use the node exporter's `node_filesystem_avail_bytes`. |
-| History rewritten | `increase(ghmirror_sync_ref_changes_total{kind=~"force\|delete"}[1h]) > 50` | Informational: upstream is rewriting or deleting a lot. The old tips are under `refs/ghmirror/archive/` for the retention window. |
-
-| No completed cycle | `ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} > 0 and time() - ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} > 900` for 5m, on the writer (`and on (job, instance) ghmirror_writer == 1`) | A cycle completed once, but none has for 15 minutes (use three poll intervals if that is longer; the chart computes it from `pollInterval`): discovery is failing or syncing is paused. The next three alerts say which. `GHM_HEALTHCHECK_PING_URL` reports the same to an outside monitor. |
-| No cycle since start | `ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} == 0 and on (job, instance) time() - process_start_time_seconds{job="ghmirror"} > 3600` for 5m, on the writer | The gauge is 0 until the first cycle completes, so the alert above stays silent after a start; this one, a warning, covers a process that has been up for an hour without completing any cycle. |
-| Discovery failing | `increase(ghmirror_discovery_runs_total{outcome="incomplete"}[30m]) > 3` | GitHub's listings fail or do not add up (an outage, a revoked permission, a suspended App). Known repositories keep syncing; nothing is orphaned meanwhile. The `discovery incomplete` log record names the cause. |
-| Sync paused | `max by (reason) (ghmirror_sync_paused{job="ghmirror"}) == 1` for 10m | `disk`: below `GHM_MIN_FREE`, free space or grow the volume. `disk_unknown`: the volume could never be measured. `rate_limit`: GitHub's global limit, normally over within the hour. |
-| Repositories failing | `ghmirror_repos{status="failing"} > 0` for 2h | Some repositories are not being backed up; `last_error` on the status page says why. |
-| Volume above 80% (own gauge) | `1 - ghmirror_disk_free_bytes / ghmirror_disk_total_bytes > 0.8` | The same as the volume alert above, from the disk guard's own measurement; works outside Kubernetes. |
-| Rate limit nearly exhausted | `ghmirror_github_rate_limit_remaining < 500` for 15m | The App is close to its API quota; raise `GHM_POLL_INTERVAL` or narrow `GHM_INCLUDE`. |
-| Disk cannot be measured | `increase(ghmirror_disk_probe_errors_total[15m]) > 0` | statfs on the data directory fails. The guard keeps its last answer, or pauses syncing if it never had one. |
-| Retention failing | `increase(ghmirror_retention_passes_total{outcome="error"}[2d]) > 0` | Some repository could not be expired; superseded history is kept longer than `GHM_RETENTION`. |
-
-| Public port failing | `sum(rate(ghmirror_http_requests_total{code=~"5..",code!="503"}[10m])) / sum(rate(ghmirror_http_requests_total[10m])) > 0.05` for 10m | Pages or clones end in server errors; the `ERROR` and `WARN` log records name the route and the cause. |
-| Readers turned away | `sum(rate(ghmirror_http_requests_total{code="503"}[10m])) > 0.1` for 10m | The page, download or bundle slots are full: someone is crawling the mirror, or git is slow (check the volume). |
-| Clones turned away | `increase(ghmirror_upload_pack_requests_total{outcome="busy"}[15m]) > 0`, or `ghmirror_upload_pack_in_flight >= 16` for 15m | Every upload-pack slot is in use; clones get `503` and retry. Usually CI fan-out; shallow or partial clones cost less. |
-| Clones failing | `sum(rate(ghmirror_upload_pack_requests_total{outcome="error"}[15m])) / sum(rate(ghmirror_upload_pack_requests_total[15m])) > 0.2` for 15m | upload-pack fails for many requests: a damaged mirror, a full disk, or clients sending bad requests. |
-| Authentication failures spiking | `sum(rate(ghmirror_auth_failures_total{kind!="rate_limited"}[10m])) > 1` for 10m | Someone is guessing, or an automation holds a clone credential past its 24 hours (`kind="credential"`), or sign-in is broken at the identity provider (`kind="callback"`). |
-| Failures being rate-limited | `increase(ghmirror_auth_failures_total{kind="rate_limited"}[15m]) > 0` | One client keeps presenting bad credentials. Valid sessions and credentials are unaffected. |
-| Rendering falling back | `sum(rate(ghmirror_render_fallbacks_total[15m])) > 0.2` for 15m | READMEs or files are shown as plain text: a repository has content the renderers choke on, or the two render slots are saturated. Cosmetic unless it persists. |
-
+| Alert | Severity | Expression | Means |
+|---|---|---|---|
+| `GhmirrorDown` | critical | `up{job="ghmirror"} == 0 or absent(up{job="ghmirror"})` for 5m | The process is gone, was never scheduled (a Pending pod, a volume that cannot attach) or the ops port is unreachable. |
+| `GhmirrorRestarting` | warning | `changes(process_start_time_seconds{job="ghmirror"}[1h]) > 2` | Crash loop: read the last `ERROR` log record before each exit. |
+| `GhmirrorNobodyMirroring` | critical | `max(ghmirror_writer{job="ghmirror"}) == 0` for 10m | Every process serves read-only: the writer lock is held by something that is not mirroring (a stuck old process, a stale lock on a network filesystem). |
+| `GhmirrorNoCompletedCycle` | critical | `ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} > 0 and time() - ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} > 900` for 5m, on the writer (`and on (job, instance) ghmirror_writer == 1`) | A cycle completed once, but none has for 15 minutes (three poll intervals if that is longer): discovery is failing or syncing is paused. The next three alerts say which. `GHM_HEALTHCHECK_PING_URL` reports the same to an outside monitor. |
+| `GhmirrorNoCycleSinceStart` | warning | `ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} == 0 and on (job, instance) time() - process_start_time_seconds{job="ghmirror"} > 3600` for 5m, on the writer (`ghmirror_writer == 1`) | The gauge is 0 until the first cycle completes, so the alert above stays silent after a start; this one covers a process that has been up for an hour without completing any cycle. |
+| `GhmirrorDiscoveryFailing` | warning | `increase(ghmirror_discovery_runs_total{outcome="incomplete"}[30m]) > 3` | GitHub's listings fail or do not add up (an outage, a revoked permission, a suspended App). Known repositories keep syncing; nothing is orphaned meanwhile. The `discovery incomplete` log record names the cause. |
+| `GhmirrorSyncPaused` | warning | `max by (reason) (ghmirror_sync_paused{job="ghmirror"}) == 1` for 10m | `disk`: below `GHM_MIN_FREE`, free space or grow the volume. `disk_unknown`: the volume could never be measured. `rate_limit`: GitHub's global limit, normally over within the hour. |
+| `GhmirrorFetchesFailing` | warning | `sum(rate(ghmirror_git_command_duration_seconds_count{command=~"fetch\|ls-remote",outcome="error"}[15m])) / sum(rate(ghmirror_git_command_duration_seconds_count{command=~"fetch\|ls-remote"}[15m])) > 0.2` for 30m | Upstream, the network or the App's credentials are failing for many repositories. |
+| `GhmirrorRepositoriesFailing` | warning | `ghmirror_repos{status="failing"} > 0` for 2h | Some repositories are not being backed up; the last error on the status page says why. |
+| `GhmirrorRateLimitNearlyExhausted` | warning | `ghmirror_github_rate_limit_remaining < 500` for 15m | The App is close to its API quota; raise `GHM_POLL_INTERVAL` or narrow `GHM_INCLUDE`. |
+| `GhmirrorHistoryRewritten` | info | `increase(ghmirror_sync_ref_changes_total{kind=~"force\|delete"}[1h]) > 50` | Informational: upstream is rewriting or deleting a lot. The old tips are under `refs/ghmirror/archive/` for the retention window. |
+| `GhmirrorPublicPortFailing` | critical | `sum(rate(ghmirror_http_requests_total{code=~"5..",code!="503"}[10m])) / sum(rate(ghmirror_http_requests_total[10m])) > 0.05` for 10m | Pages or clones end in server errors; the `ERROR` and `WARN` log records name the route and the cause. |
+| `GhmirrorReadersTurnedAway` | warning | `sum(rate(ghmirror_http_requests_total{code="503"}[10m])) > 0.1` for 10m | The page, download or bundle slots are full: someone is crawling the mirror, or git is slow (check the volume). |
+| `GhmirrorClonesTurnedAway` | warning | `increase(ghmirror_upload_pack_requests_total{outcome="busy"}[15m]) > 0` | Every upload-pack slot is in use; clones get `503` and retry. Usually CI fan-out; shallow or partial clones cost less. |
+| `GhmirrorCloneSlotsSaturated` | warning | `ghmirror_upload_pack_in_flight >= 16` for 15m | The same, sustained: every slot has been in use for 15 minutes. |
+| `GhmirrorClonesFailing` | warning | `sum(rate(ghmirror_upload_pack_requests_total{outcome="error"}[15m])) / sum(rate(ghmirror_upload_pack_requests_total[15m])) > 0.2` for 15m | upload-pack fails for many requests: a damaged mirror, a full disk, or clients sending bad requests. |
+| `GhmirrorAuthenticationFailuresSpiking` | warning | `sum(rate(ghmirror_auth_failures_total{kind!="rate_limited"}[10m])) > 1` for 10m | Someone is guessing, or an automation holds a clone credential past its 24 hours (`kind="credential"`), or sign-in is broken at the identity provider (`kind="callback"`). |
+| `GhmirrorFailuresBeingRateLimited` | info | `increase(ghmirror_auth_failures_total{kind="rate_limited"}[15m]) > 0` | One client keeps presenting bad credentials. Valid sessions and credentials are unaffected. |
+| `GhmirrorRenderingFallingBack` | info | `sum(rate(ghmirror_render_fallbacks_total[15m])) > 0.2` for 15m | READMEs or files are shown as plain text: a repository has content the renderers choke on, or the two render slots are saturated. Cosmetic unless it persists. |
+| `GhmirrorVolumeNearlyFull` | warning | `kubelet_volume_stats_used_bytes{persistentvolumeclaim="data-ghmirror-0"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim="data-ghmirror-0"} > 0.8` for 15m | Grow the volume before the disk guard (`GHM_MIN_FREE`) pauses syncing. |
+| `GhmirrorDiskNearlyFull` | warning | `1 - ghmirror_disk_free_bytes / ghmirror_disk_total_bytes > 0.8` for 15m | The same from the disk guard's own measurement; works outside Kubernetes. |
+| `GhmirrorDiskCannotBeMeasured` | warning | `increase(ghmirror_disk_probe_errors_total[15m]) > 0` | statfs on the data directory fails. The guard keeps its last answer, or pauses syncing if it never had one. |
+| `GhmirrorGitBeingKilled` | warning | `increase(ghmirror_recovery_removed_files_total{kind=~"lock\|tmp"}[1h]) > 0` | Git children died mid-operation (OOM kill, node eviction, timeout). Nothing is lost; find out what kills them. |
+| `GhmirrorMaintenanceFailing` | warning | `increase(ghmirror_maintenance_runs_total{outcome="error"}[1d]) > 0` | Repositories are not being repacked; disk use and clone times grow. |
+| `GhmirrorRetentionFailing` | warning | `increase(ghmirror_retention_passes_total{outcome="error"}[2d]) > 0` | Some repository could not be expired; superseded history is kept longer than `GHM_RETENTION`. |
 
 ## Traces
 
@@ -162,7 +165,8 @@ with its kind and the client address. Paths, query strings, cookies,
 credentials and authorization codes are never logged.
 
 Each git child is logged at `debug` with its subcommand, outcome, exit code
-and duration; each GitHub API call with its endpoint template and status. Records worth knowing:
+and duration; each GitHub API call with its endpoint template and status.
+Records worth knowing:
 
 - `another ghmirror process holds the writer lock: serving read-only` (warn):
   this process serves but does not mirror. `the writer lock is free` (error)
