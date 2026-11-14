@@ -1,0 +1,13 @@
+# The build context of both images: Containerfile (ghmirror) and
+# test/e2e/fakes/Containerfile (the end-to-end test doubles). Everything else
+# stays out, so unrelated edits do not invalidate the build cache.
+# Named .dockerignore because docker (buildx) reads only that name; podman
+# and buildah read it too when there is no .containerignore.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!test/e2e/fakes/
+**/*_test.go
+**/testdata/

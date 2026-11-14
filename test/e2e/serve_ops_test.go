@@ -1,4 +1,4 @@
-//go:build unix
+//go:build e2e && unix
 
 // Package e2e holds black-box tests of the built ghmirror binary.
 package e2e

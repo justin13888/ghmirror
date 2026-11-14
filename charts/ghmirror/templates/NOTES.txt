@@ -1,0 +1,18 @@
+ghmirror {{ .Chart.AppVersion }} is installed as StatefulSet {{ include "ghmirror.fullname" . }} in {{ .Release.Namespace }}.
+
+Reach it at {{ .Values.publicUrl }}
+{{- if not (or .Values.httpRoute.enabled .Values.ingress.enabled) }}
+  No HTTPRoute or Ingress was created: route {{ .Values.publicUrl }} to Service
+  {{ include "ghmirror.fullname" . }}:{{ .Values.service.port }} yourself, or enable httpRoute / ingress.
+{{- end }}
+
+Sign in with your OIDC provider ({{ .Values.oidc.issuer }}); its client
+{{ .Values.oidc.clientId | quote }} needs the redirect URI {{ .Values.publicUrl | trimSuffix "/" }}/auth/callback.
+To clone, mint a credential at {{ .Values.publicUrl | trimSuffix "/" }}/auth/credential.
+
+Metrics, health and readiness are on Service {{ include "ghmirror.opsServiceName" . }}:9090
+(/metrics, /healthz, /readyz; unauthenticated, cluster-internal):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ghmirror.opsServiceName" . }} 9090
+{{- if not .Values.serviceMonitor.enabled }}
+  Set serviceMonitor.enabled and prometheusRule.enabled if you run the Prometheus Operator.
+{{- end }}

@@ -1,0 +1,164 @@
+{{- include "ghmirror.validate" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ghmirror.fullname" . }}
+  labels:
+    {{- include "ghmirror.labels" . | nindent 4 }}
+spec:
+  # Exactly one: ghmirror is a single writer on a ReadWriteOnce volume. A
+  # second replica could not mount the volume, and would only serve read-only
+  # if it could.
+  replicas: 1
+  serviceName: {{ include "ghmirror.fullname" . }}
+  # With one replica a rolling update stops the old pod before it creates the
+  # new one, which is what a single-writer volume needs.
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "ghmirror.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ghmirror.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "ghmirror.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The binary gives its own shutdown 20 seconds, then flushes traces and
+      # closes the state database; SIGKILL must come later than that.
+      terminationGracePeriodSeconds: 45
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ghmirror
+          image: {{ include "ghmirror.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            {{- include "ghmirror.env" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: ops
+              containerPort: 9090
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+            periodSeconds: {{ .Values.startupProbe.periodSeconds }}
+            failureThreshold: {{ .Values.startupProbe.failureThreshold }}
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+            periodSeconds: 20
+            failureThreshold: 3
+            timeoutSeconds: 3
+          # /readyz runs its own checks with five seconds each.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: ops
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 6
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: github-app-key
+              mountPath: /etc/ghmirror/github
+              readOnly: true
+            {{- if .Values.oidc.clientSecret.existingSecret }}
+            - name: oidc-client-secret
+              mountPath: /etc/ghmirror/oidc
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: github-app-key
+          secret:
+            secretName: {{ .Values.github.privateKey.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.github.privateKey.key }}
+                path: private-key.pem
+        {{- if .Values.oidc.clientSecret.existingSecret }}
+        - name: oidc-client-secret
+          secret:
+            secretName: {{ .Values.oidc.clientSecret.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.oidc.clientSecret.key }}
+                path: client-secret
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  # Immutable after the first install: nothing in here may depend on the chart
+  # version or on a label that changes between releases.
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size | quote }}
