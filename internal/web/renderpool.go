@@ -15,9 +15,10 @@ const (
 	// number of requests: a job that overruns its budget keeps its slot
 	// until it really ends.
 	maxConcurrentRenders = 2
-	// renderBudget is how long a page waits for a render before it shows
-	// the content as plain text instead.
-	renderBudget = 2 * time.Second
+	// defaultRenderBudget is how long a page waits for a render before it
+	// shows the content as plain text instead, unless Options says
+	// otherwise.
+	defaultRenderBudget = 2 * time.Second
 	// renderCacheEntries and renderCacheBytes bound the cache of rendered
 	// READMEs.
 	renderCacheEntries = 256
@@ -32,9 +33,13 @@ const (
 
 // renderPool runs the two renderers that execute third-party parsers over
 // repository content, bounded in concurrency and in how long a request
-// waits for them.
+// waits for them. The budget belongs to the pool, fixed when it is built:
+// jobs outlive the requests that started them, so nothing they read may
+// change afterwards.
 type renderPool struct {
-	slots  chan struct{}
+	slots chan struct{}
+	// budget is how long run waits for a job; zero or less waits for as
+	// long as the request lasts.
 	budget time.Duration
 	// fallback is told each time content is shown plain instead.
 	fallback func(kind string)
@@ -50,37 +55,44 @@ type cacheEntry struct {
 	html template.HTML
 }
 
-func newRenderPool(fallback func(kind string)) *renderPool {
+func newRenderPool(budget time.Duration, fallback func(kind string)) *renderPool {
 	return &renderPool{
-		slots: make(chan struct{}, maxConcurrentRenders), budget: renderBudget, fallback: fallback,
+		slots: make(chan struct{}, maxConcurrentRenders), budget: budget, fallback: fallback,
 		cache: map[string]*list.Element{}, order: list.New(),
 	}
 }
 
 // run executes fn on a pool goroutine and returns its result, or false
 // when there was no free slot, the budget ran out or the request ended.
-// In the last two cases fn is still running: it finishes on its own and
-// only then frees its slot.
-func (p *renderPool) run(ctx context.Context, kind string, fn func() template.HTML) (template.HTML, bool) {
+// In the last two cases fn is still running and only frees its slot when
+// it ends; the channel it was given is closed to tell it that nobody waits
+// for its result any more, so a job that can stop early does.
+func (p *renderPool) run(ctx context.Context, kind string, fn func(abandoned <-chan struct{}) template.HTML) (template.HTML, bool) {
 	select {
 	case p.slots <- struct{}{}:
 	default:
 		p.fallback(kind)
 		return "", false
 	}
+	abandoned := make(chan struct{})
 	done := make(chan template.HTML, 1)
 	go func() {
 		defer func() { <-p.slots }()
-		done <- fn()
+		done <- fn(abandoned)
 	}()
-	timer := time.NewTimer(p.budget)
-	defer timer.Stop()
+	var expired <-chan time.Time // nil without a budget: never ready
+	if p.budget > 0 {
+		timer := time.NewTimer(p.budget)
+		defer timer.Stop()
+		expired = timer.C
+	}
 	select {
 	case out := <-done:
 		return out, true
-	case <-timer.C:
+	case <-expired:
 	case <-ctx.Done():
 	}
+	close(abandoned)
 	p.fallback(kind)
 	return "", false
 }

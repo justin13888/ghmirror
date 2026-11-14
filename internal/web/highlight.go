@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"html/template"
-	"time"
 
 	"github.com/alecthomas/chroma/v2"
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
@@ -15,10 +14,6 @@ import (
 // maxHighlight is the largest file that is tokenised; larger ones are
 // printed plain. Lexers are regular expressions run over untrusted text.
 const maxHighlight = 256 << 10
-
-// highlightBudget is how long tokenising one file may take before the page
-// falls back to plain text. A variable so a test can exhaust it.
-var highlightBudget = 2 * time.Second
 
 // codeFormatter emits CSS classes only: the content security policy
 // forbids inline styles. Lines are numbered and linkable as #L<n>.
@@ -64,8 +59,8 @@ func (h *Handler) code(ctx context.Context, name string, data []byte) template.H
 	}
 	source := string(data)
 	if lexer := lexers.Match(name); lexer != nil && len(data) <= maxHighlight {
-		out, ok := h.renders.run(ctx, renderHighlightKind, func() template.HTML {
-			html, _ := format(chroma.Coalesce(lexer), source, time.Now().Add(highlightBudget))
+		out, ok := h.renders.run(ctx, renderHighlightKind, func(abandoned <-chan struct{}) template.HTML {
+			html, _ := h.highlight(chroma.Coalesce(lexer), source, abandoned)
 			return html
 		})
 		if ok && out != "" {
@@ -73,26 +68,32 @@ func (h *Handler) code(ctx context.Context, name string, data []byte) template.H
 		}
 	}
 	// The plain lexer is one token per line: linear, no expressions.
-	if out, ok := format(lexers.Fallback, source, time.Time{}); ok {
+	if out, ok := format(lexers.Fallback, source, nil); ok {
 		return out
 	}
 	return plainPre(data)
 }
 
-// format tokenises and renders; ok is false when the lexer failed or ran
-// past the deadline (zero: none).
-func format(lexer chroma.Lexer, source string, deadline time.Time) (template.HTML, bool) {
+// highlighter is the signature of format.
+type highlighter func(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool)
+
+// format tokenises and renders; ok is false when the lexer failed or stop
+// was closed before the last token (nil: never stopped). A lexer cannot be
+// interrupted inside one token, so stop is looked at between them.
+func format(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool) {
 	tokens, err := lexer.Tokenise(nil, source)
 	if err != nil {
 		return "", false
 	}
 	late := false
 	bounded := chroma.Iterator(func() chroma.Token {
-		if !deadline.IsZero() && time.Now().After(deadline) {
+		select {
+		case <-stop:
 			late = true
 			return chroma.EOF
+		default:
+			return tokens()
 		}
-		return tokens()
 	})
 	var buf bytes.Buffer
 	if err := codeFormatter.Format(&buf, styles.Fallback, bounded); err != nil || late {

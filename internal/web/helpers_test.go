@@ -99,6 +99,11 @@ func newEnv(t *testing.T, opts Options) *env {
 func (e *env) handler(opts Options) *Handler {
 	e.t.Helper()
 	opts.PublicURL, opts.State, opts.Mirror, opts.Clock = testPublicURL, e.State, e.Mirror, e.Clock
+	if opts.RenderBudget == 0 {
+		// A test that expects rendered output must get it however slow the
+		// machine is; the ones about the budget set their own.
+		opts.RenderBudget = -1
+	}
 	if opts.Viewer == nil {
 		opts.Viewer = func(*http.Request) (Viewer, bool) {
 			return Viewer{Name: hostileViewer, LogoutToken: "tok<en"}, true
