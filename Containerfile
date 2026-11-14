@@ -33,7 +33,9 @@ LABEL org.opencontainers.image.title="ghmirror" \
 # pack-objects, bundle); `git-daemon` (http-backend) is not needed.
 # /data is created owned by the service user so that a fresh named volume
 # mounted there inherits the ownership.
-RUN apk add --no-cache ca-certificates git \
+# tini is PID 1: it reaps the git helpers a killed git leaves behind, forwards
+# signals to ghmirror and exits with ghmirror's exit code.
+RUN apk add --no-cache ca-certificates git tini \
  && addgroup -g 65532 -S ghmirror \
  && adduser -u 65532 -S -D -H -G ghmirror -h /data/.ghmirror/home -s /sbin/nologin ghmirror \
  && install -d -o 65532 -g 65532 -m 0750 /data
@@ -42,4 +44,4 @@ USER 65532:65532
 WORKDIR /
 VOLUME /data
 EXPOSE 8080 9090
-ENTRYPOINT ["/usr/local/bin/ghmirror"]
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/ghmirror"]
