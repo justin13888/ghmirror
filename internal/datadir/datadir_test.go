@@ -7,8 +7,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
+	"time"
 )
 
 func prepare(t *testing.T) Layout {
@@ -187,5 +189,44 @@ func TestLockExcludesWithinProcess(t *testing.T) {
 	}
 	if err := second.Release(); err == nil {
 		t.Error("double Release reported no error")
+	}
+}
+
+// The lock outlives every reference to it: only Release or process exit
+// ends it. Before the registry in datadir.go, the garbage collector closed
+// the lock file of a dropped *Lock and the lock vanished.
+func TestLockSurvivesGarbageCollection(t *testing.T) {
+	l := prepare(t)
+	func() {
+		if _, err := l.Lock(); err != nil { // the *Lock is dropped right here
+			t.Fatal(err)
+		}
+	}()
+	for range 20 {
+		runtime.GC()
+		time.Sleep(5 * time.Millisecond) // let finalizers and cleanups run
+		if k, err := l.Lock(); !errors.Is(err, ErrLocked) {
+			if k != nil {
+				_ = k.Release()
+			}
+			t.Fatalf("the lock was lost when its holder dropped the reference: %v", err)
+		}
+	}
+}
+
+func TestLockAccessors(t *testing.T) {
+	l := prepare(t)
+	k, err := l.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !k.Held() || k.Layout() != l {
+		t.Fatalf("Held = %v, Layout = %+v", k.Held(), k.Layout())
+	}
+	if err := k.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if k.Held() {
+		t.Fatal("Held after Release")
 	}
 }

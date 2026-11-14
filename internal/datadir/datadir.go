@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 )
 
@@ -149,13 +150,22 @@ func (l Layout) CleanTmp() error {
 
 // Lock is the held single-writer lock.
 type Lock struct {
-	f *os.File
+	layout Layout
+	mu     sync.Mutex
+	f      *os.File // nil once released
 }
 
+// held keeps every unreleased Lock reachable. The flock lives exactly as
+// long as the file descriptor, and the garbage collector closes the files
+// of unreachable *os.File values: without this, a caller that merely
+// dropped its *Lock would silently stop being the writer.
+var held sync.Map
+
 // Lock takes the exclusive writer lock without waiting. It returns
-// ErrLocked when another process has it; that process alone syncs,
-// maintains and prunes, and this one must serve read-only. The kernel drops
-// the lock when the holder exits, however it exits.
+// ErrLocked when another process (or another handle in this one) has it;
+// that holder alone syncs, maintains and prunes, and this process must
+// serve read-only. The lock is held until Release, or until the process
+// exits, however it exits.
 func (l Layout) Lock() (*Lock, error) {
 	f, err := os.OpenFile(l.LockFile, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -168,12 +178,32 @@ func (l Layout) Lock() (*Lock, error) {
 		}
 		return nil, fmt.Errorf("datadir: lock %s: %w", l.LockFile, err)
 	}
-	return &Lock{f: f}, nil
+	k := &Lock{layout: l, f: f}
+	held.Store(k, struct{}{})
+	return k, nil
 }
 
-// Release gives the lock up.
+// Layout returns the layout of the data directory the lock protects.
+func (k *Lock) Layout() Layout { return k.layout }
+
+// Held reports whether the lock has not been released.
+func (k *Lock) Held() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.f != nil
+}
+
+// Release gives the lock up. Releasing twice is an error.
 func (k *Lock) Release() error {
-	if err := k.f.Close(); err != nil {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.f == nil {
+		return errors.New("datadir: lock already released")
+	}
+	err := k.f.Close()
+	k.f = nil
+	held.Delete(k)
+	if err != nil {
 		return fmt.Errorf("datadir: release lock: %w", err)
 	}
 	return nil
