@@ -3,6 +3,7 @@
 package chart
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -126,5 +127,49 @@ func TestDefaultImageIsTheReleasedOne(t *testing.T) {
 	image := fmt.Sprint(at(containers[0], "image"))
 	if !regexp.MustCompile(`^ghcr\.io/justin13888/ghmirror:v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(image) {
 		t.Errorf("default image = %s, want ghcr.io/justin13888/ghmirror:v<appVersion>", image)
+	}
+}
+
+// Without a previous release, release-please ignores the manifest's 0.0.0
+// and proposes 1.0.0 unless initial-version says otherwise; after the first
+// release, bump-minor-pre-major keeps breaking changes inside 0.x. The
+// README tells users to follow `0.x`, which a 1.0.0 would never match.
+func TestFirstReleaseIsZeroPointOne(t *testing.T) {
+	var config struct {
+		BumpMinorPreMajor bool `json:"bump-minor-pre-major"`
+		Packages          map[string]struct {
+			InitialVersion string `json:"initial-version"`
+		} `json:"packages"`
+	}
+	readJSON(t, "../../release-please-config.json", &config)
+	if got := config.Packages["."].InitialVersion; got != "0.1.0" {
+		t.Errorf("release-please-config.json: initial-version of the root package = %q, want 0.1.0", got)
+	}
+	if !config.BumpMinorPreMajor {
+		t.Error("release-please-config.json: bump-minor-pre-major is off, so a breaking change before 1.0 would release 1.0.0")
+	}
+	var manifest map[string]string
+	readJSON(t, "../../.release-please-manifest.json", &manifest)
+	version := manifest["."]
+	if !strings.HasPrefix(version, "0.") {
+		t.Errorf(".release-please-manifest.json: version %q is not 0.x", version)
+	}
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), `semver: "0.x"`) {
+		t.Error(`README.md no longer follows semver "0.x"; make this test agree with what it follows now`)
+	}
+}
+
+func readJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		t.Fatalf("%s: %v", path, err)
 	}
 }
