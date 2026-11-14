@@ -64,7 +64,7 @@ func newFixture(t *testing.T) *fixture {
 			_ = lock.Release()
 		}
 	})
-	if f.state, err = state.Open(ctx, layout.StateDB); err != nil {
+	if f.state, err = state.Open(ctx, lock); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.state.Close() })

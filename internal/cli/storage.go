@@ -47,7 +47,7 @@ func (a *App) openStorage(ctx context.Context, c *Components) (err error) {
 	}
 	if c.Writer() {
 		c.Metrics.Writer.Set(1)
-		c.State, err = state.Open(ctx, c.Layout.StateDB)
+		c.State, err = state.Open(ctx, c.Lock)
 	} else {
 		c.Metrics.Writer.Set(0)
 		log.WarnContext(ctx, "another ghmirror process holds the writer lock: serving read-only; this process will not sync, maintain or prune, and exits when the lock becomes free",

@@ -18,6 +18,8 @@ import (
 	"strings"
 
 	_ "modernc.org/sqlite" // the pure-Go SQLite driver, registered as "sqlite"
+
+	"github.com/justin13888/ghmirror/internal/datadir"
 )
 
 //go:embed migrations/*.sql
@@ -40,11 +42,33 @@ const (
 type Store struct {
 	db       *sql.DB
 	readOnly bool
+	// lock is the writer lock a writable store was opened with.
+	lock *datadir.Lock
 }
 
-// Open opens (creating if needed) the database at path as the single writer
-// and applies pending migrations.
-func Open(ctx context.Context, path string) (*Store, error) {
+// Open opens (creating if needed) the state database of the data directory
+// the held single-writer lock protects, and applies pending migrations.
+// There is no other way to get a writable store: a process that did not get
+// the lock uses OpenReadOnly. The store keeps the lock alive, and refuses
+// writes with ErrReadOnly once the lock has been released.
+func Open(ctx context.Context, lock *datadir.Lock) (*Store, error) {
+	if lock == nil {
+		return nil, errors.New("state: a writable store needs the held writer lock; use OpenReadOnly without it")
+	}
+	if !lock.Held() {
+		return nil, errors.New("state: the writer lock has been released")
+	}
+	s, err := openWritable(ctx, lock.Layout().StateDB)
+	if err != nil {
+		return nil, err
+	}
+	s.lock = lock
+	return s, nil
+}
+
+// openWritable is Open without the lock, for this package's own tests of
+// the schema and the queries.
+func openWritable(ctx context.Context, path string) (*Store, error) {
 	db, err := openDB(path, false)
 	if err != nil {
 		return nil, err
@@ -145,8 +169,9 @@ func (s *Store) Close() error {
 	return nil
 }
 
-// ReadOnly reports whether the store refuses writes.
-func (s *Store) ReadOnly() bool { return s.readOnly }
+// ReadOnly reports whether the store refuses writes: it was opened
+// read-only, or the writer lock it was opened with has been released.
+func (s *Store) ReadOnly() bool { return s.readOnly || (s.lock != nil && !s.lock.Held()) }
 
 // Ping checks that the database answers; readiness uses it.
 func (s *Store) Ping(ctx context.Context) error {
@@ -268,7 +293,7 @@ func setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 
 // tx runs fn in a write transaction.
 func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	if s.readOnly {
+	if s.ReadOnly() {
 		return ErrReadOnly
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -156,7 +156,7 @@ func (e *env) start() {
 	if e.state != nil {
 		_ = e.state.Close()
 	}
-	if e.state, err = state.Open(ctx, e.layout.StateDB); err != nil {
+	if e.state, err = state.Open(ctx, e.lock); err != nil {
 		e.t.Fatal(err)
 	}
 	other := obs.NewLogger(e.all, slog.LevelDebug)

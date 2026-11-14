@@ -55,7 +55,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.state, err = state.Open(context.Background(), layout.StateDB); err != nil {
+	if e.state, err = state.Open(context.Background(), lock); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

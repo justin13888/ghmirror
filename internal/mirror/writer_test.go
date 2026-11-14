@@ -146,7 +146,7 @@ func helperProcess(t *testing.T, role, data, url string) *exec.Cmd {
 func TestAcceptance_SingleWriter(t *testing.T) {
 	e := newEnv(t) // takes the writer lock and builds the store with it
 	ctx := context.Background()
-	st, err := state.Open(ctx, e.layout.StateDB)
+	st, err := state.Open(ctx, e.lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestAcceptance_SingleWriter(t *testing.T) {
 func TestAcceptance_StateLoss(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	st, err := state.Open(ctx, e.layout.StateDB)
+	st, err := state.Open(ctx, e.lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestAcceptance_StateLoss(t *testing.T) {
 	}
 
 	// Restart: a fresh, empty database; the repositories are still there.
-	st, err = state.Open(ctx, e.layout.StateDB)
+	st, err = state.Open(ctx, e.lock)
 	if err != nil {
 		t.Fatal(err)
 	}
