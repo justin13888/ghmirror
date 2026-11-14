@@ -1,10 +1,10 @@
-// Command signin signs a Dex password user in to a running ghmirror and
-// prints a clone credential on stdout. `mise run e2e:k8s` uses it through
-// port-forwards:
+// Command signin signs a user in to a running ghmirror through its OIDC
+// provider and prints a clone credential on stdout. `mise run e2e:k8s` uses
+// it through port-forwards; -resolve lets it reach the provider under the
+// in-cluster name ghmirror knows it by:
 //
 //	go run ./test/e2e/signin/cmd -public http://127.0.0.1:18080 \
-//	  -email ada@example.com -password password \
-//	  -resolve dex.ghmirror.svc.cluster.local:5556=127.0.0.1:15556
+//	  -resolve fakes.ghmirror.svc.cluster.local:8083=127.0.0.1:18083
 package main
 
 import (
@@ -20,8 +20,8 @@ import (
 
 func main() {
 	public := flag.String("public", "", "ghmirror's public URL")
-	email := flag.String("email", "", "the Dex user's email")
-	password := flag.String("password", "", "the Dex user's password")
+	email := flag.String("email", "", "email, for a provider with a password form (Dex)")
+	password := flag.String("password", "", "password, for a provider with a password form (Dex)")
 	resolve := map[string]string{}
 	flag.Func("resolve", "dial `host:port=address` instead of host:port (repeatable)", func(v string) error {
 		from, to, ok := strings.Cut(v, "=")

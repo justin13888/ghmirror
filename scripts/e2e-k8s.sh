@@ -104,12 +104,11 @@ helm push "$work/ghmirror-$chart_version.tgz" "oci://$registry_host/charts" --pl
 step "install Flux (source-controller, helm-controller)"
 flux install --components=source-controller,helm-controller --network-policy=false
 
-# --- fakes, Dex and the Secrets the chart refers to -------------------------
-step "deploy the fake GitHub, the fake upstream and Dex"
+# --- fakes and the Secrets the chart refers to ------------------------------
+step "deploy the fake GitHub, git upstream and OIDC provider"
 kubectl create namespace "$ns"
 sed "s|__FAKES_IMAGE__|$registry_node/ghmirror-fakes:e2e|g" test/e2e/k8s/fakes.yaml | kubectl apply -f -
-kubectl apply -f test/e2e/k8s/dex.yaml
-kubectl -n "$ns" rollout status deployment/fakes deployment/outsider deployment/dex --timeout=180s
+kubectl -n "$ns" rollout status deployment/fakes deployment/outsider --timeout=180s
 fakes_admin /app-key.pem >"$work/private-key.pem"
 grep -q "BEGIN RSA PRIVATE KEY" "$work/private-key.pem" || fail "the fakes did not hand out the App key"
 kubectl -n "$ns" create secret generic ghmirror-github-app --from-file=private-key.pem="$work/private-key.pem"

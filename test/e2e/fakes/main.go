@@ -7,6 +7,8 @@
 //	:8081  the fake git upstream      (GHM_GITHUB_URL)
 //	:8082  admin: the App's credentials, the upstream's request log, and a
 //	       way to push a commit upstream
+//	:8083  the fake OpenID Connect provider (GHM_OIDC_ISSUER), which signs
+//	       "Ada Lovelace" in without asking
 //
 // It seeds one installation ("acme") holding acme/app, acme/lib and
 // acme/secret-plans, each with two commits on main.
@@ -25,6 +27,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -32,6 +35,7 @@ import (
 
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
+	"github.com/justin13888/ghmirror/internal/testing/fakeoidc"
 	"github.com/justin13888/ghmirror/internal/testing/fakeupstream"
 )
 
@@ -42,6 +46,10 @@ func main() {
 	api := flag.String("api", ":8080", "listen address of the fake GitHub API")
 	git := flag.String("git", ":8081", "listen address of the fake git upstream")
 	admin := flag.String("admin", ":8082", "listen address of the admin endpoints")
+	oidc := flag.String("oidc", ":8083", "listen address of the fake OIDC provider")
+	issuer := flag.String("oidc-issuer", "http://127.0.0.1:8083",
+		"the URL ghmirror and the browser reach the OIDC provider at; it becomes the issuer")
+	clientSecret := flag.String("oidc-client-secret", "", "demand this client secret at the token endpoint (empty: a public client)")
 	flag.Parse()
 
 	h := &host{}
@@ -58,7 +66,15 @@ func main() {
 		repos[name] = r
 	}
 
-	errs := make(chan error, 3)
+	idp := fakeoidc.New(h)
+	idp.SetClientSecret(*clientSecret)
+	backend := idp.URL
+	// Everything the provider says about itself (discovery, the `iss` of
+	// its tokens) uses URL, so it has to be the address it is reached at
+	// through the proxy below. Nothing has been served yet.
+	idp.URL = strings.TrimSuffix(*issuer, "/")
+
+	errs := make(chan error, 4)
 	listen := func(addr string, handler http.Handler) {
 		srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 		go func() { errs <- srv.ListenAndServe() }()
@@ -66,7 +82,8 @@ func main() {
 	listen(*api, proxy(gh.URL))
 	listen(*git, proxy(up.URL))
 	listen(*admin, adminMux(gh, up, repos))
-	log.Printf("fakes: api %s, git %s, admin %s", *api, *git, *admin)
+	listen(*oidc, proxy(backend))
+	log.Printf("fakes: api %s, git %s, admin %s, oidc %s (issuer %s, client %s)", *api, *git, *admin, *oidc, idp.URL, idp.ClientID)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

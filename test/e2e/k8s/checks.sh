@@ -170,33 +170,22 @@ check_upgrade_through_flux() {
   expect_metric 'ghmirror_repos{status="ok"}' '==' 2
 }
 
-# Sign-in, clone and the refused push need the public HTTP server
-# (internal/server). Until it is in the tree this says so, loudly.
+# A reader's path, from outside the cluster: sign in through the OIDC
+# provider, mint a clone credential, clone through the http Service, and get
+# a push refused.
 check_public_server() {
-  if [ ! -d internal/server ]; then
-    cat <<'BANNER'
-
-==============================================================================
-SKIPPED: sign-in, `git clone` and the refused push were NOT tested.
-internal/server (the public HTTP server, pull request #11) is not in this
-tree, so nothing listens on port 8080. These checks run by themselves as soon
-as that directory exists.
-==============================================================================
-
-BANNER
-    return 0
-  fi
-  step "sign in through Dex, mint a clone credential, clone, and get a push refused"
-  k port-forward service/ghmirror 18080:8080 >"$work/pf-http.log" 2>&1 &
-  k port-forward service/dex 15556:5556 >"$work/pf-dex.log" 2>&1 &
+  step "sign in, mint a clone credential, clone through the http Service, and get a push refused"
+  k port-forward service/ghmirror 18080:8080 >"$work/port-forward-http.log" 2>&1 &
+  k port-forward service/fakes 18083:8083 >"$work/port-forward-oidc.log" 2>&1 &
   wait_until 60 "the port-forward to the http Service" curl -s -o /dev/null http://127.0.0.1:18080/
-  wait_until 60 "the port-forward to Dex" curl -sf -o /dev/null http://127.0.0.1:15556/dex/.well-known/openid-configuration
+  wait_until 60 "the port-forward to the OIDC provider" curl -sf -o /dev/null http://127.0.0.1:18083/.well-known/openid-configuration
 
   local cred head url
-  cred="$(go run ./test/e2e/signin/cmd -public http://127.0.0.1:18080 -email ada@example.com -password password \
-    -resolve dex.ghmirror.svc.cluster.local:5556=127.0.0.1:15556)" || fail "sign-in through Dex failed"
+  cred="$(go run ./test/e2e/signin/cmd -public http://127.0.0.1:18080 \
+    -resolve "fakes.$ns.svc.cluster.local:8083=127.0.0.1:18083")" || fail "sign-in through the OIDC provider failed"
+  case "$cred" in ghm_*) ;; *) fail "no clone credential was minted: '$cred'" ;; esac
   url="http://git:$cred@127.0.0.1:18080"
-  export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
   git clone --quiet "$url/acme/app.git" "$work/clone" || fail "git clone through the http Service failed"
   head="$(git -C "$work/clone" rev-parse HEAD)"
@@ -204,14 +193,18 @@ BANNER
   if git clone --quiet "http://127.0.0.1:18080/acme/app.git" "$work/anonymous" 2>/dev/null; then
     fail "a clone without a credential succeeded"
   fi
+  if git clone --quiet "http://git:ghm_wrong.credential@127.0.0.1:18080/acme/app.git" "$work/wrong" 2>/dev/null; then
+    fail "a clone with a wrong credential succeeded"
+  fi
   if git clone --quiet "$url/acme/secret-plans.git" "$work/excluded" 2>/dev/null; then
     fail "the excluded repository can be cloned"
   fi
-  git -C "$work/clone" -c user.name=e2e -c user.email=e2e@example.com commit --quiet --allow-empty -m "must be refused"
-  if git -C "$work/clone" push --quiet origin HEAD:refs/heads/e2e-push 2>"$work/push.log"; then
+  if git -C "$work/clone" push origin HEAD:refs/heads/e2e-push >"$work/push.log" 2>&1; then
     fail "a push was accepted"
   fi
+  grep -q 403 "$work/push.log" || fail "the push was not refused with 403: $(cat "$work/push.log")"
   [ "$(mirror_rev 10)" = "$head" ] || fail "the refused push changed the mirror"
+  expect_metric 'ghmirror_upload_pack_requests_total{outcome="ok"}' '>=' 1
 }
 
 # collect_logs <dir>: everything worth reading after a failure.

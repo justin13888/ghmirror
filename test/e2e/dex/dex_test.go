@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +25,7 @@ import (
 
 const (
 	// dexImage is pinned by tag and digest; Dependabot does not see it, so
-	// bump it by hand together with test/e2e/k8s/dex.yaml.
+	// bump it by hand.
 	dexImage = "ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab"
 
 	clientID     = "ghmirror"
@@ -39,18 +38,7 @@ const (
 	deadline = 2 * time.Minute
 )
 
-// serverDir is where the public HTTP server lives once it is merged.
-const serverDir = "../../../internal/server"
-
 func TestDexSignIn(t *testing.T) {
-	if _, err := os.Stat(serverDir); err != nil {
-		banner := strings.Repeat("=", 78)
-		fmt.Printf("\n%s\nSKIPPED: the Dex OIDC interoperability test did NOT run.\n"+
-			"internal/server (the public HTTP server, pull request #11) is not in this\n"+
-			"tree, so `ghmirror serve` has no sign-in to test. The test runs by itself as\n"+
-			"soon as that directory exists.\n%s\n\n", banner, banner)
-		t.Skip("internal/server is absent: nothing serves the sign-in yet")
-	}
 	engine := containerEngine(t)
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()

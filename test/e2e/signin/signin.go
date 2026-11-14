@@ -1,6 +1,7 @@
 // Package signin is the browser side of ghmirror's OIDC sign-in, for the
 // end-to-end suites: it follows the redirects to the identity provider,
-// posts Dex's password form, and mints a clone credential. It knows the
+// posts Dex's password form when the provider shows one (the fake provider
+// approves without asking), and mints a clone credential. It knows the
 // public interface only (docs/spec/07-http.md).
 package signin
 
@@ -25,7 +26,8 @@ type Flow struct {
 	Client *http.Client
 	// PublicURL is ghmirror's GHM_PUBLIC_URL.
 	PublicURL string
-	// Email and Password are a static password user of Dex.
+	// Email and Password are a static password user of Dex; unused with a
+	// provider that signs in without asking.
 	Email, Password string
 }
 
@@ -52,83 +54,110 @@ func NewClient(resolve map[string]string) (*http.Client, error) {
 var (
 	postForm   = regexp.MustCompile(`(?is)<form[^>]*\bmethod="post"[^>]*\baction="([^"]*)"`)
 	csrfField  = regexp.MustCompile(`(?s)action="/auth/credential">\s*<input type="hidden" name="csrf" value="([^"]+)"`)
-	credential = regexp.MustCompile(`ghm_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+	credential = regexp.MustCompile(`<code>(ghm_[A-Za-z0-9_.-]+)</code>`)
 )
 
-func (f Flow) do(ctx context.Context, method, target string, form url.Values) (*http.Response, string, error) {
+// page is where a request ended after its redirects.
+type page struct {
+	status string
+	ok     bool // 200
+	url    *url.URL
+	body   string
+	// leftMirror: the redirects went through another host than the
+	// mirror's, that is, through the identity provider.
+	leftMirror bool
+}
+
+func (f Flow) public(path string) string { return strings.TrimSuffix(f.PublicURL, "/") + path }
+
+func (f Flow) onMirror(u *url.URL) bool { return strings.HasPrefix(u.String(), f.public("/")) }
+
+func (f Flow) do(ctx context.Context, method, target string, form url.Values) (page, error) {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return nil, "", err
+		return page{}, err
 	}
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		// What a browser sends with a form post.
+		req.Header.Set("Origin", req.URL.Scheme+"://"+req.URL.Host)
 	}
 	resp, err := f.Client.Do(req)
 	if err != nil {
-		return nil, "", err
+		return page{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	page, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	text, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, "", err
+		return page{}, err
 	}
-	return resp, string(page), nil
+	p := page{status: resp.Status, ok: resp.StatusCode == http.StatusOK, url: resp.Request.URL, body: string(text)}
+	for hop := resp.Request; hop != nil; hop = hop.Response.Request {
+		if !f.onMirror(hop.URL) {
+			p.leftMirror = true
+		}
+		if hop.Response == nil {
+			break
+		}
+	}
+	return p, nil
 }
 
-func (f Flow) public(path string) string { return strings.TrimSuffix(f.PublicURL, "/") + path }
-
 // SignIn opens the mirror, is sent to the identity provider, signs in there
-// with the password form and must end up back on the mirror with a session.
+// (with the password form if there is one) and must end up back on the
+// mirror with a session.
 func (f Flow) SignIn(ctx context.Context) error {
-	resp, page, err := f.do(ctx, http.MethodGet, f.public("/"), nil)
+	p, err := f.do(ctx, http.MethodGet, f.public("/"), nil)
 	if err != nil {
 		return fmt.Errorf("open the mirror: %w", err)
 	}
-	if strings.HasPrefix(resp.Request.URL.String(), f.public("/")) {
-		return fmt.Errorf("the mirror answered %s at %s without sending the browser to the identity provider", resp.Status, resp.Request.URL)
+	if !p.leftMirror {
+		return fmt.Errorf("the mirror answered %s at %s without sending the browser to the identity provider", p.status, p.url)
 	}
-	m := postForm.FindStringSubmatch(page)
-	if resp.StatusCode != http.StatusOK || m == nil {
-		return fmt.Errorf("no login form at %s (%s):\n%s", resp.Request.URL, resp.Status, page)
+	if !f.onMirror(p.url) {
+		// The provider asks who we are.
+		m := postForm.FindStringSubmatch(p.body)
+		if !p.ok || m == nil {
+			return fmt.Errorf("no login form at %s (%s):\n%s", p.url, p.status, p.body)
+		}
+		action, err := p.url.Parse(html.UnescapeString(m[1]))
+		if err != nil {
+			return fmt.Errorf("login form action: %w", err)
+		}
+		p, err = f.do(ctx, http.MethodPost, action.String(), url.Values{"login": {f.Email}, "password": {f.Password}})
+		if err != nil {
+			return fmt.Errorf("post the login form: %w", err)
+		}
 	}
-	action, err := resp.Request.URL.Parse(html.UnescapeString(m[1]))
-	if err != nil {
-		return fmt.Errorf("login form action: %w", err)
-	}
-	resp, page, err = f.do(ctx, http.MethodPost, action.String(), url.Values{"login": {f.Email}, "password": {f.Password}})
-	if err != nil {
-		return fmt.Errorf("post the login form: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Request.URL.String(), f.public("/")) {
-		return fmt.Errorf("after the login form the browser is at %s (%s), not signed in to %s:\n%s",
-			resp.Request.URL, resp.Status, f.PublicURL, page)
+	if !p.ok || !f.onMirror(p.url) {
+		return fmt.Errorf("after signing in the browser is at %s (%s), not on %s:\n%s", p.url, p.status, f.PublicURL, p.body)
 	}
 	return nil
 }
 
 // Credential mints a clone credential as the signed-in user.
 func (f Flow) Credential(ctx context.Context) (string, error) {
-	resp, page, err := f.do(ctx, http.MethodGet, f.public("/auth/credential"), nil)
+	p, err := f.do(ctx, http.MethodGet, f.public("/auth/credential"), nil)
 	if err != nil {
 		return "", err
 	}
-	m := csrfField.FindStringSubmatch(page)
-	if resp.StatusCode != http.StatusOK || m == nil {
-		return "", fmt.Errorf("no credential form at %s (%s):\n%s", resp.Request.URL, resp.Status, page)
+	m := csrfField.FindStringSubmatch(p.body)
+	if !p.ok || m == nil {
+		return "", fmt.Errorf("no credential form at %s (%s):\n%s", p.url, p.status, p.body)
 	}
-	resp, page, err = f.do(ctx, http.MethodPost, f.public("/auth/credential"), url.Values{"csrf": {html.UnescapeString(m[1])}})
+	p, err = f.do(ctx, http.MethodPost, f.public("/auth/credential"), url.Values{"csrf": {html.UnescapeString(m[1])}})
 	if err != nil {
 		return "", err
 	}
-	cred := credential.FindString(page)
-	if resp.StatusCode != http.StatusOK || cred == "" {
-		return "", fmt.Errorf("no credential in the answer (%s):\n%s", resp.Status, page)
+	cred := credential.FindStringSubmatch(p.body)
+	if !p.ok || cred == nil {
+		return "", fmt.Errorf("no credential in the answer (%s):\n%s", p.status, p.body)
 	}
-	return cred, nil
+	return cred[1], nil
 }
 
 // Anonymous reports how the mirror treats a browser without a session: it
