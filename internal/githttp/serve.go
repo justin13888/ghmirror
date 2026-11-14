@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"sync/atomic"
+	"time"
 
 	"github.com/justin13888/ghmirror/internal/gitx"
 	"github.com/justin13888/ghmirror/internal/mirror"
@@ -168,6 +169,9 @@ func (s *streamWriter) start() {
 
 func (s *streamWriter) Write(p []byte) (int, error) {
 	s.start()
+	// A rolling deadline: a client that stops reading fails this write
+	// instead of holding a concurrency slot for as long as it likes.
+	_ = s.rc.SetWriteDeadline(time.Now().Add(writeStallTimeout))
 	n, err := s.w.Write(p)
 	if err == nil {
 		_ = s.rc.Flush() // not every ResponseWriter can; the data is still sent

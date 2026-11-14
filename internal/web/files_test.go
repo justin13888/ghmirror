@@ -105,8 +105,16 @@ func TestRaw(t *testing.T) {
 
 	// A file larger than the sniff window streams whole.
 	big := strings.Repeat("line of text\n", 4000)
-	fixture.CommitFiles(e.up, "big", "big", map[string]string{"big.txt": big, "big.bin": "\x00" + big})
+	fixture.CommitFiles(e.up, "big", "big", map[string]string{
+		"big.txt": big, "big.bin": "\x00" + big, "bad\xffname.txt": "not a UTF-8 name\n",
+	})
 	e.Sync(1, e.up)
+	// A name that is not UTF-8 is listed, linked and served byte for byte.
+	wantPage(t, "odd name listed", e.get("/Acme/Widget/-/tree/big"), http.StatusOK, `/-/blob/big/bad%FFname.txt"`)
+	wantPage(t, "odd name blob", e.get("/Acme/Widget/-/blob/big/bad%FFname.txt"), http.StatusOK, "not a UTF-8 name")
+	if w := e.get("/Acme/Widget/-/raw/big/bad%FFname.txt"); w.Code != http.StatusOK || w.Body.String() != "not a UTF-8 name\n" {
+		t.Errorf("odd name raw: %d %q %q", w.Code, w.Body.String(), w.Header().Get("Content-Disposition"))
+	}
 	if w := e.get("/Acme/Widget/-/raw/big/big.txt"); w.Body.String() != big || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Errorf("big text: %d bytes, %q", w.Body.Len(), w.Header().Get("Content-Type"))
 	}

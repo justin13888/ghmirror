@@ -183,9 +183,14 @@ func (a *Auth) discover(ctx context.Context, force bool) (*oidcProvider, error) 
 	if !force && a.lastDiscover != nil && now.Sub(a.lastFailure) < discoveryRetry && !now.Before(a.lastFailure) {
 		return nil, a.lastDiscover
 	}
-	p, err := oidc.NewProvider(oidc.ClientContext(ctx, a.client), a.issuer)
+	// Not on the caller's context: a client that asks to sign in and hangs
+	// up must not make discovery fail for everyone behind it. The HTTP
+	// client's own timeout bounds the call.
+	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), a.client), a.issuer)
 	if err != nil {
-		a.lastFailure, a.lastDiscover = now, fmt.Errorf("auth: OIDC discovery at %s: %w", a.issuer, err)
+		// Stamped after the attempt, so requests that queued behind a slow
+		// provider share this failure instead of each waiting it out.
+		a.lastFailure, a.lastDiscover = a.clock.Now(), fmt.Errorf("auth: OIDC discovery at %s: %w", a.issuer, err)
 		return nil, a.lastDiscover
 	}
 	a.lastDiscover = nil

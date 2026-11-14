@@ -229,5 +229,18 @@ func (l *lazyWriter) Write(p []byte) (int, error) {
 		l.header(l.w.Header())
 		l.w.WriteHeader(http.StatusOK)
 	}
+	stallDeadline(l.w)
 	return l.w.Write(p)
+}
+
+// writeStallTimeout is how long one write of a download may block before
+// the transfer is abandoned.
+const writeStallTimeout = 5 * time.Minute
+
+// stallDeadline renews the write deadline of a streaming response, so a
+// client that stops reading fails the next write instead of holding a git
+// child (and a bundle slot) for as long as it keeps the socket open.
+func stallDeadline(w http.ResponseWriter) {
+	// Not every ResponseWriter has deadlines (tests); nothing to do then.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeStallTimeout))
 }

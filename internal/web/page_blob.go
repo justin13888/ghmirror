@@ -142,6 +142,7 @@ func (rw *rawWriter) Write(p []byte) (int, error) {
 		}
 		return len(p), rw.flush()
 	}
+	stallDeadline(rw.w)
 	if _, err := rw.w.Write(p); err != nil {
 		return 0, errors.Join(errClientWrite, err)
 	}

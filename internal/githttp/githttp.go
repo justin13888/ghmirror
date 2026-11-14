@@ -36,6 +36,9 @@ const (
 	// uploadPackTimeout bounds one upload-pack RPC, pack transfer included.
 	// It is long: a first clone of a large repository over a slow link.
 	uploadPackTimeout = 6 * time.Hour
+	// writeStallTimeout is how long one write to the client may block
+	// before the transfer is abandoned.
+	writeStallTimeout = 5 * time.Minute
 	// maxAdvertisement caps the buffered ref advertisement.
 	maxAdvertisement = 256 << 20
 	// retryAfterSeconds is what a client over the concurrency limit is told.
