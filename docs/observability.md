@@ -1,0 +1,53 @@
+# Observability
+
+What ghmirror reports about itself. `internal/obs` owns all of it; a test
+fails when the metrics table below and the code disagree.
+
+## Metrics
+
+Prometheus, served at `/metrics` on the ops port.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `ghmirror_archive_refs_created_total` | counter | | Archive refs created for tips upstream overwrote or deleted. |
+| `ghmirror_archive_refs_expired_total` | counter | | Archive refs deleted because they are older than the retention window. |
+| `ghmirror_git_command_duration_seconds` | histogram | `command`, `outcome` | Duration of git child processes by git command and outcome (ok, error, canceled). |
+| `ghmirror_maintenance_runs_total` | counter | `outcome` | Repository maintenance runs by outcome (ok, error). |
+| `ghmirror_recovery_removed_files_total` | counter | `kind` | Stale files removed by crash recovery, by kind (lock, tmp, repo_tmp). |
+| `ghmirror_retention_reclaimed_bytes_total` | counter | | Disk bytes reclaimed by repacking after archive refs expired. |
+| `ghmirror_snapshot_appends_total` | counter | | Commits appended to repository snapshot logs. |
+| `ghmirror_sync_ref_changes_total` | counter | `kind` | Live ref changes applied by sync, by kind (create, update, force, delete). |
+
+Label values are fixed sets. The `command` label is the git subcommand only
+(`fetch`, `ls-remote`, ...); arguments, URLs and repository names never
+become label values.
+
+Things worth alerting on:
+
+- `ghmirror_recovery_removed_files_total` increasing: git children are being
+  killed while they work (at startup, or before the operation that follows a
+  failed one).
+- `rate(ghmirror_git_command_duration_seconds_count{outcome="error"}[15m])`
+  staying high for `command="fetch"`: upstream or credentials are failing.
+- `ghmirror_sync_ref_changes_total{kind="force"}` or `{kind="delete"}`
+  spiking: upstream history is being rewritten; the old tips are under
+  `refs/ghmirror/archive/` for the retention window.
+
+## Traces
+
+OpenTelemetry over OTLP/HTTP, enabled when `OTEL_EXPORTER_OTLP_ENDPOINT` is
+set; the other standard `OTEL_EXPORTER_OTLP_*` variables apply. Without it no
+spans are recorded.
+
+| Span | Attributes |
+|---|---|
+| `git <command>` | `git.command`, `git.exit_code` |
+
+Spans never carry git arguments or output.
+
+## Logs
+
+JSON on stderr, one object per line (`log/slog`), at `GHM_LOG_LEVEL` and
+above. A record logged inside a span has `trace_id`; records about one
+repository have `repo_id`. Each git child is logged at `debug` with its
+subcommand, outcome, exit code and duration, never its arguments.
