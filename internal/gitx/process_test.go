@@ -38,10 +38,14 @@ func alive(pid int) bool {
 
 // Timeout and cancellation kill the whole process group, not just git.
 func TestKillTakesTheProcessGroup(t *testing.T) {
-	for _, mode := range []string{"timeout", "cancel"} {
+	for _, mode := range []string{"timeout", "cancel", "ignores-sigterm"} {
 		t.Run(mode, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "pids")
-			r := runner(t, Options{WaitDelay: time.Second, GitPath: script(t, `
+			trap := ""
+			if mode == "ignores-sigterm" {
+				trap = "trap '' TERM\n" // inherited by the sleep below
+			}
+			r := runner(t, Options{WaitDelay: 300 * time.Millisecond, GitPath: script(t, trap+`
 sleep 300 &
 echo "$$ $!" > '`+pidFile+`'
 wait`)})
@@ -86,6 +90,40 @@ wait`)})
 				}
 			}
 		})
+	}
+}
+
+// Cancellation asks politely first: git removes its lock files when it gets
+// SIGTERM, and cannot when it gets SIGKILL.
+func TestCancelSendsSIGTERMFirst(t *testing.T) {
+	dir := t.TempDir()
+	started, cleaned := filepath.Join(dir, "started"), filepath.Join(dir, "cleaned")
+	r := runner(t, Options{WaitDelay: 10 * time.Second, GitPath: script(t, `
+trap 'echo bye > "`+cleaned+`"; exit 0' TERM
+sleep 300 &
+echo hi > "`+started+`"
+wait`)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	start := time.Now()
+	_, err := r.Run(ctx, Cmd{Args: []string{"fetch"}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled command returned %v", err)
+	}
+	if _, err := os.Stat(cleaned); err != nil {
+		t.Fatal("the child was killed outright: its SIGTERM handler never ran")
+	}
+	if elapsed := time.Since(start); elapsed > 8*time.Second {
+		t.Fatalf("Run waited %v although the child exited on SIGTERM", elapsed)
 	}
 }
 

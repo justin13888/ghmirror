@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"syscall"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -47,7 +46,9 @@ type Options struct {
 	// ExtraEnv is appended to the allowlisted environment of every child,
 	// for deployment needs such as HTTPS_PROXY. Never put secrets here.
 	ExtraEnv []string
-	// WaitDelay is how long to wait for output pipes after a kill.
+	// WaitDelay is how long a cancelled child gets to exit after SIGTERM
+	// (so git can remove its lock files) before its process group is
+	// killed with SIGKILL.
 	WaitDelay time.Duration
 	Logger    *slog.Logger
 	Metrics   *obs.Metrics
@@ -65,17 +66,29 @@ type Runner struct {
 	tracer    trace.Tracer
 }
 
-// Credentials answer git's username and password prompts.
+// Credentials answer git's username and password prompts, for one origin
+// only.
 type Credentials struct {
 	Username string
 	Password string
+	// Origin is the scheme and host the credentials are for, for example
+	// "https://github.com". The askpass helper refuses a prompt that names
+	// any other origin (a redirect, say), and refuses every prompt when
+	// Origin is empty.
+	Origin string
 }
 
 // Cmd is one git invocation. Args[0] is the git subcommand.
 type Cmd struct {
-	// Dir is the working directory, normally the bare repository.
+	// Dir is the bare repository the command works on. It becomes the
+	// working directory and GIT_DIR, so git never goes looking for a
+	// repository: if Dir is not one, the command fails instead of finding
+	// an enclosing repository and operating on that.
 	Dir  string
 	Args []string
+	// Config adds "key=value" settings for this call only, as `git -c`
+	// would, without putting them in argv.
+	Config []string
 	// Stdin is fed to the child when set.
 	Stdin io.Reader
 	// Stdout receives the child's stdout. When nil, stdout is captured into
@@ -140,46 +153,6 @@ func New(opts Options) (*Runner, error) {
 	return r, nil
 }
 
-// baseEnv is the complete environment of a child before per-call additions.
-// Nothing is inherited from the parent except the value of PATH.
-func baseEnv(home, tmp string) []string {
-	path := os.Getenv("PATH")
-	if path == "" {
-		path = defaultPath
-	}
-	return []string{
-		"PATH=" + path,
-		"HOME=" + home,
-		"TMPDIR=" + tmp,
-		"LANG=C",
-		"LC_ALL=C",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_AUTHOR_NAME=ghmirror",
-		"GIT_AUTHOR_EMAIL=ghmirror@localhost",
-		"GIT_COMMITTER_NAME=ghmirror",
-		"GIT_COMMITTER_EMAIL=ghmirror@localhost",
-	}
-}
-
-// Environ returns the environment a child would get for the given call. The
-// credential values are included, so the result must never be logged.
-func (r *Runner) Environ(c Cmd) []string {
-	env := make([]string, 0, len(r.baseEnv)+len(c.Env)+4)
-	env = append(env, r.baseEnv...)
-	env = append(env, c.Env...)
-	if c.Creds != nil {
-		env = append(env,
-			"GIT_ASKPASS="+r.askpass,
-			askpassMarkerEnv+"=1",
-			askpassUserEnv+"="+c.Creds.Username,
-			askpassPassEnv+"="+c.Creds.Password,
-		)
-	}
-	return env
-}
-
 // Run executes one git command and waits for it. On failure the error is an
 // *Error carrying the exit code and a bounded, redacted copy of stderr.
 func (r *Runner) Run(ctx context.Context, c Cmd) (Result, error) {
@@ -225,17 +198,8 @@ func (r *Runner) run(ctx context.Context, cancel context.CancelFunc, name string
 	cmd := exec.CommandContext(ctx, r.git, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Env = r.Environ(c)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = r.waitDelay
-	cmd.Cancel = func() error {
-		// Negative PID: the whole process group, so helpers such as
-		// git-remote-https and index-pack die with their parent.
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
+	stop := r.killOnCancel(cmd)
+	defer stop()
 
 	var captured *bytes.Buffer
 	limit := c.MaxStdout
@@ -272,35 +236,6 @@ func (r *Runner) run(ctx context.Context, cancel context.CancelFunc, name string
 		e.Err = ctx.Err()
 	}
 	return Result{}, e
-}
-
-// startAndWait runs cmd with stdin fed from an OS pipe we own. os/exec would
-// otherwise wait for its own copy from stdin to finish, and a reader that
-// never returns (a stalled HTTP body, say) would keep Wait blocked long
-// after the child was killed. Here the child's exit closes the pipe; the
-// copying goroutine ends as soon as the caller's reader lets go.
-func startAndWait(cmd *exec.Cmd, stdin io.Reader) error {
-	if stdin == nil {
-		return cmd.Run()
-	}
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		return fmt.Errorf("create stdin pipe: %w", err)
-	}
-	cmd.Stdin = pr
-	if err := cmd.Start(); err != nil {
-		_ = pr.Close()
-		_ = pw.Close()
-		return err
-	}
-	_ = pr.Close() // the child holds its own copy
-	go func() {
-		_, _ = io.Copy(pw, stdin) // ends with EPIPE or ErrClosed once the child is gone
-		_ = pw.Close()
-	}()
-	err = cmd.Wait()
-	_ = pw.Close()
-	return err
 }
 
 // commandName returns the git subcommand for metrics and spans. Arguments

@@ -91,7 +91,7 @@ func TestEnvironmentIsAllowlisted(t *testing.T) {
 	keys, vars := names(Cmd{Args: []string{"anything"}})
 	want := []string{
 		"GIT_AUTHOR_EMAIL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_NAME",
-		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GORACE",
+		"GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GORACE",
 		"HOME", "LANG", "LC_ALL", "PATH", "TMPDIR",
 	}
 	if !slices.Equal(keys, want) {
@@ -100,7 +100,7 @@ func TestEnvironmentIsAllowlisted(t *testing.T) {
 	for k, v := range map[string]string{
 		"HOME": "/data/.ghmirror/home", "TMPDIR": "/data/.ghmirror/tmp", "LANG": "C",
 		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
-		"PATH": os.Getenv("PATH"),
+		"PATH": os.Getenv("PATH"), "GIT_CONFIG_COUNT": "0",
 	} {
 		if vars[k] != v {
 			t.Errorf("%s = %q, want %q", k, vars[k], v)
@@ -111,9 +111,12 @@ func TestEnvironmentIsAllowlisted(t *testing.T) {
 	keys, vars = names(Cmd{
 		Args:  []string{"anything"},
 		Env:   []string{"GIT_COMMITTER_DATE=@5 +0000"},
-		Creds: &Credentials{Username: "x-access-token", Password: "tok"},
+		Creds: &Credentials{Username: "x-access-token", Password: "tok", Origin: "https://github.com"},
 	})
-	extra := []string{"GHMIRROR_ASKPASS", "GHMIRROR_ASKPASS_PASSWORD", "GHMIRROR_ASKPASS_USERNAME", "GIT_ASKPASS", "GIT_COMMITTER_DATE"}
+	extra := []string{
+		"GHMIRROR_ASKPASS", "GHMIRROR_ASKPASS_ORIGIN", "GHMIRROR_ASKPASS_PASSWORD", "GHMIRROR_ASKPASS_USERNAME",
+		"GIT_ASKPASS", "GIT_COMMITTER_DATE",
+	}
 	for _, k := range extra {
 		if !slices.Contains(keys, k) {
 			t.Errorf("%s missing from an authenticated child's environment", k)
@@ -123,8 +126,84 @@ func TestEnvironmentIsAllowlisted(t *testing.T) {
 		t.Errorf("authenticated child environment = %v", keys)
 	}
 	exe, _ := os.Executable()
-	if vars["GIT_ASKPASS"] != exe || vars["GHMIRROR_ASKPASS_PASSWORD"] != "tok" || vars["GHMIRROR_ASKPASS"] != "1" {
+	if vars["GIT_ASKPASS"] != exe || vars["GHMIRROR_ASKPASS_PASSWORD"] != "tok" || vars["GHMIRROR_ASKPASS"] != "1" ||
+		vars["GHMIRROR_ASKPASS_ORIGIN"] != "https://github.com" {
 		t.Errorf("askpass variables = %v", vars)
+	}
+
+	// A command on a repository is pinned to it, and per-call config goes
+	// through the environment, not argv. Nothing the caller passes can
+	// repoint it.
+	dir := t.TempDir()
+	_, vars = names(Cmd{
+		Args:   []string{"anything"},
+		Dir:    dir,
+		Config: []string{"http.followRedirects=false", "a.b=x=y"},
+		Env:    []string{"GIT_DIR=/elsewhere", "GIT_CONFIG_COUNT=0", "GIT_ASKPASS=/evil"},
+	})
+	for k, v := range map[string]string{
+		"GIT_DIR": dir, "GIT_CEILING_DIRECTORIES": filepath.Dir(dir), "GIT_CONFIG_COUNT": "3",
+		"GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": dir,
+		"GIT_CONFIG_KEY_1": "http.followRedirects", "GIT_CONFIG_VALUE_1": "false",
+		"GIT_CONFIG_KEY_2": "a.b", "GIT_CONFIG_VALUE_2": "x=y",
+	} {
+		if vars[k] != v {
+			t.Errorf("%s = %q, want %q", k, vars[k], v)
+		}
+	}
+}
+
+// A Dir that is not a repository is an error, even inside another
+// repository: git must never go looking and operate on an enclosing one.
+func TestDirIsNeverDiscoveredUpwards(t *testing.T) {
+	r := runner(t, Options{})
+	ctx := context.Background()
+	parent := filepath.Join(t.TempDir(), "parent")
+	if _, err := r.Run(ctx, Cmd{Args: []string{"init", "--quiet", "--bare", parent}}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := r.Run(ctx, Cmd{Dir: parent, Args: []string{"symbolic-ref", "HEAD"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(parent, "nested", "not-a-repo")
+	if err := os.MkdirAll(inside, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"rev-parse", "--git-dir"},
+		{"symbolic-ref", "HEAD", "refs/heads/hijacked"},
+		{"update-ref", "refs/heads/planted", "HEAD"},
+		{"for-each-ref"},
+	} {
+		if res, err := r.Run(ctx, Cmd{Dir: inside, Args: args}); err == nil {
+			t.Errorf("git %s in a non-repository inside a repository succeeded: %q", args[0], res.Stdout)
+		}
+	}
+	after, err := r.Run(ctx, Cmd{Dir: parent, Args: []string{"symbolic-ref", "HEAD"}})
+	if err != nil || string(after.Stdout) != string(head.Stdout) {
+		t.Fatalf("the enclosing repository was changed: HEAD %q -> %q, %v", head.Stdout, after.Stdout, err)
+	}
+}
+
+// A repository on a volume owned by someone else (git's own test switch
+// simulates that) is still usable: gitx vouches for the directory it names.
+func TestForeignOwnedRepositoryIsUsable(t *testing.T) {
+	r := runner(t, Options{ExtraEnv: []string{"GIT_TEST_ASSUME_DIFFERENT_OWNER=1"}})
+	ctx := context.Background()
+	repo := filepath.Join(t.TempDir(), "repo.git")
+	if _, err := r.Run(ctx, Cmd{Args: []string{"init", "--quiet", "--bare", repo}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"rev-parse", "--git-dir"},
+		{"config", "set", "--local", "gc.auto", "0"},
+		{"upload-pack", "--advertise-refs", "."},
+		{"upload-pack", "--advertise-refs", repo},
+	} {
+		if _, err := r.Run(ctx, Cmd{Dir: repo, Args: args}); err != nil {
+			t.Errorf("git %s on a repository owned by another user: %v", args[0], err)
+		}
 	}
 }
 

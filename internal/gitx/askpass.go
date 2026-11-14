@@ -3,6 +3,7 @@ package gitx
 import (
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -14,6 +15,7 @@ const (
 	askpassMarkerEnv = "GHMIRROR_ASKPASS"
 	askpassUserEnv   = "GHMIRROR_ASKPASS_USERNAME"
 	askpassPassEnv   = "GHMIRROR_ASKPASS_PASSWORD"
+	askpassOriginEnv = "GHMIRROR_ASKPASS_ORIGIN"
 )
 
 // IsAskpass reports whether this process was started by git as the askpass
@@ -34,7 +36,10 @@ func AskpassMain() {
 
 // askpass answers one prompt. Git calls the helper with a single argument
 // such as "Username for 'https://github.com': " or
-// "Password for 'https://x-access-token@github.com': ".
+// "Password for 'https://x-access-token@github.com': ". The quoted URL is
+// the server that is asking; the helper answers only when it is the origin
+// the credentials were issued for, so a redirect to another host gets
+// nothing.
 func askpass(args []string, getenv func(string) string, stdout io.Writer) int {
 	if len(args) != 1 {
 		return 2
@@ -48,8 +53,32 @@ func askpass(args []string, getenv func(string) string, stdout io.Writer) int {
 	default:
 		return 1
 	}
+	want := Origin(getenv(askpassOriginEnv))
+	if want == "" || promptOrigin(args[0]) != want {
+		return 1
+	}
 	if _, err := fmt.Fprintln(stdout, answer); err != nil {
 		return 1
 	}
 	return 0
+}
+
+// promptOrigin extracts the origin from the quoted URL of a git prompt; ""
+// when there is none.
+func promptOrigin(prompt string) string {
+	i, j := strings.IndexByte(prompt, '\''), strings.LastIndexByte(prompt, '\'')
+	if i < 0 || j <= i {
+		return ""
+	}
+	return Origin(prompt[i+1 : j])
+}
+
+// Origin reduces an http(s) URL to "scheme://host[:port]" in lower case,
+// which is what Credentials.Origin holds; "" when rawURL is not such a URL.
+func Origin(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
 }

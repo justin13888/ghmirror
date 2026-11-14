@@ -13,7 +13,9 @@ type failWriter struct{}
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
 
 func TestAskpassAnswers(t *testing.T) {
-	env := map[string]string{askpassUserEnv: "x-access-token", askpassPassEnv: "ghs_tok"}
+	env := map[string]string{
+		askpassUserEnv: "x-access-token", askpassPassEnv: "ghs_tok", askpassOriginEnv: "https://GitHub.com",
+	}
 	getenv := func(k string) string { return env[k] }
 	tests := []struct {
 		args []string
@@ -26,6 +28,16 @@ func TestAskpassAnswers(t *testing.T) {
 		{[]string{"Are you sure you want to continue connecting (yes/no)? "}, "", 1},
 		{nil, "", 2},
 		{[]string{"Username", "extra"}, "", 2},
+		// Only the origin the credentials are for gets an answer.
+		{[]string{"Username for 'https://github.com/owner/repo.git': "}, "x-access-token\n", 0},
+		{[]string{"Password for 'https://evil.example': "}, "", 1},
+		{[]string{"Username for 'https://evil.example': "}, "", 1},
+		{[]string{"Password for 'https://x-access-token@github.com:8443': "}, "", 1},
+		{[]string{"Password for 'http://x-access-token@github.com': "}, "", 1},
+		{[]string{"Password for 'https://github.com.evil.example': "}, "", 1},
+		{[]string{"Password for 'https://github.com@evil.example': "}, "", 1},
+		{[]string{"Password: "}, "", 1},
+		{[]string{"Password for 'not a url': "}, "", 1},
 	}
 	for _, tt := range tests {
 		var out bytes.Buffer
@@ -33,8 +45,22 @@ func TestAskpassAnswers(t *testing.T) {
 			t.Errorf("askpass(%q) = %d, %q; want %d, %q", tt.args, code, out.String(), tt.code, tt.out)
 		}
 	}
-	if code := askpass([]string{"Username for 'x': "}, getenv, failWriter{}); code != 1 {
+	if code := askpass([]string{"Username for 'https://github.com': "}, getenv, failWriter{}); code != 1 {
 		t.Errorf("askpass with a broken stdout = %d", code)
+	}
+	// No origin configured: fail closed.
+	delete(env, askpassOriginEnv)
+	var out bytes.Buffer
+	if code := askpass([]string{"Password for 'https://github.com': "}, getenv, &out); code != 1 || out.Len() != 0 {
+		t.Errorf("askpass without an origin answered: %d, %q", code, out.String())
+	}
+	for in, want := range map[string]string{
+		"https://GitHub.com/a/b.git": "https://github.com", "http://127.0.0.1:8080": "http://127.0.0.1:8080",
+		"https://u:p@host:1/x": "https://host:1", "ssh://host/x": "", "/local/path": "", "": "", "https://": "",
+	} {
+		if got := Origin(in); got != want {
+			t.Errorf("Origin(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -53,8 +79,11 @@ func TestAskpassReexec(t *testing.T) {
 u=$("$GIT_ASKPASS" "Username for 'https://example.com': ") || exit 10
 p=$("$GIT_ASKPASS" "Password for 'https://$u@example.com': ") || exit 11
 "$GIT_ASKPASS" "Something else: " && exit 12
+"$GIT_ASKPASS" "Password for 'https://$u@elsewhere.example': " && exit 13
 echo "$u:$p"`)})
-	creds := &Credentials{Username: "x-access-token", Password: "s3cret with spaces & $(dollars) \"quotes\""}
+	creds := &Credentials{
+		Username: "x-access-token", Password: "s3cret with spaces & $(dollars) \"quotes\"", Origin: "https://example.com",
+	}
 	res, err := r.Run(context.Background(), Cmd{Args: []string{"fetch"}, Creds: creds})
 	if err != nil {
 		t.Fatal(err)
