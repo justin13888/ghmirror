@@ -49,7 +49,7 @@ type Components struct {
 	Clock   clock.Clock
 	Layout  datadir.Layout
 	// Lock is the held single-writer lock; nil when another process is the
-	// writer and this one serves read-only (docs/spec.md section 6).
+	// writer and this one serves read-only (docs/spec/06-state.md).
 	Lock *datadir.Lock
 	// State is opened read-only when Lock is nil.
 	State *state.Store

@@ -16,7 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Paths of the ops interface (docs/spec.md section 8). Nothing else is
+// Paths of the ops interface (docs/spec/08-ops.md). Nothing else is
 // served on the ops port.
 const (
 	HealthPath  = "/healthz"

@@ -66,7 +66,10 @@ type Server struct {
 	seq       int
 	counter   int
 	hits      int
+	paths     []string
 	redirect  string
+
+	authenticator func(username, password, path string) bool
 }
 
 // New starts a server that requires DefaultUsername / DefaultPassword. It is
@@ -111,6 +114,17 @@ func (s *Server) SetCredentials(username, password string) {
 	s.username, s.password = username, password
 }
 
+// SetAuthenticator replaces the fixed credential pair with a function that
+// decides per request, given the HTTP Basic pair and the URL path. The fake
+// GitHub API installs one so that only the tokens it issued, while they are
+// valid and for a repository their installation holds, are accepted. Pass
+// nil to go back to the fixed pair.
+func (s *Server) SetAuthenticator(fn func(username, password, path string) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authenticator = fn
+}
+
 // Seen returns every credential presented so far, valid or not.
 func (s *Server) Seen() []Credential {
 	s.mu.Lock()
@@ -143,6 +157,14 @@ func (s *Server) RedirectTo(base string) {
 	s.redirect = base
 }
 
+// Paths returns the URL path of every request received, authenticated or
+// not: everything any client ever asked this server about.
+func (s *Server) Paths() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.paths...)
+}
+
 // Hits is the number of requests received, authenticated or not.
 func (s *Server) Hits() int {
 	s.mu.Lock()
@@ -154,6 +176,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	user, pass, ok := r.BasicAuth()
 	s.mu.Lock()
 	s.hits++
+	s.paths = append(s.paths, r.URL.Path)
 	if ok {
 		s.seen = append(s.seen, Credential{Username: user, Password: pass})
 	}
@@ -164,7 +187,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authorised := ok && user == s.username && pass == s.password
+	check := s.authenticator
 	s.mu.Unlock()
+	if check != nil {
+		authorised = ok && check(user, pass, r.URL.Path)
+	}
 	if !authorised {
 		w.Header().Set("WWW-Authenticate", `Basic realm="fakeupstream"`)
 		http.Error(w, "authentication required", http.StatusUnauthorized)

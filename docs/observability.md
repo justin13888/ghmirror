@@ -56,6 +56,21 @@ restarted as the writer.
 | `ghmirror_snapshot_appends_total` | counter | | Commits appended to repository snapshot logs. |
 | `ghmirror_sync_ref_changes_total` | counter | `kind` | Live ref changes applied by sync, by kind (create, update, force, delete). |
 | `ghmirror_writer` | gauge | | Whether this process holds the single-writer lock and mirrors (1) or serves read-only (0). |
+| `ghmirror_github_api_requests_total` | counter | `endpoint`, `status` | GitHub API calls by endpoint template and HTTP status (error when no response arrived). |
+| `ghmirror_github_api_request_duration_seconds` | histogram | `endpoint` | Duration of GitHub API calls by endpoint template. |
+| `ghmirror_github_rate_limit_remaining` | gauge | | GitHub API quota left, as reported by the most recent response. |
+| `ghmirror_discovery_runs_total` | counter | `outcome` | Repository discovery runs by outcome (complete, incomplete). |
+| `ghmirror_sync_cycle_duration_seconds` | histogram | | Duration of sync cycles, from discovery until the last repository dispatched by the cycle finished. |
+| `ghmirror_sync_last_completed_cycle_timestamp_seconds` | gauge | | Unix time the last sync cycle completed with a complete discovery and without being paused. |
+| `ghmirror_sync_repo_outcomes_total` | counter | `outcome` | Repository syncs by outcome (ok, error, skipped, canceled). |
+| `ghmirror_repos` | gauge | `status` | Repositories by status (pending, ok, failing, orphaned, suspended, skipped, expired). |
+| `ghmirror_sync_paused` | gauge | `reason` | Whether syncing is paused (1) for the reason (disk, disk_unknown, rate_limit). |
+| `ghmirror_disk_free_bytes` | gauge | | Free bytes on the data volume, as the disk guard last measured them. |
+| `ghmirror_disk_total_bytes` | gauge | | Capacity of the data volume in bytes, as the disk guard last measured it. |
+| `ghmirror_disk_probe_errors_total` | counter | | Failed attempts of the disk guard to measure the data volume. |
+| `ghmirror_retention_passes_total` | counter | `outcome` | Retention passes by outcome (ok, error). |
+| `ghmirror_retention_removed_repos_total` | counter | | Repositories removed because they were orphaned or skipped for longer than the retention window. |
+| `ghmirror_retention_removed_repo_bytes_total` | counter | | Disk bytes freed by removing repositories past the retention window. |
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never
@@ -77,6 +92,15 @@ The expressions assume the scrape job is called `ghmirror`.
 | Volume above 80% | `kubelet_volume_stats_used_bytes{persistentvolumeclaim="ghmirror-data"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim="ghmirror-data"} > 0.8` | Grow the volume before the disk guard (`GHM_MIN_FREE`) pauses syncing. Outside Kubernetes use the node exporter's `node_filesystem_avail_bytes`. |
 | History rewritten | `increase(ghmirror_sync_ref_changes_total{kind=~"force\|delete"}[1h]) > 50` | Informational: upstream is rewriting or deleting a lot. The old tips are under `refs/ghmirror/archive/` for the retention window. |
 
+| No completed cycle | `time() - ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} > 900` for 5m, on the writer | No cycle has completed for 15 minutes (use three poll intervals if that is longer): discovery is failing or syncing is paused. The next three alerts say which. `GHM_HEALTHCHECK_PING_URL` reports the same to an outside monitor. |
+| Discovery failing | `increase(ghmirror_discovery_runs_total{outcome="incomplete"}[30m]) > 3` | GitHub's listings fail or do not add up (an outage, a revoked permission, a suspended App). Known repositories keep syncing; nothing is orphaned meanwhile. The `discovery incomplete` log record names the cause. |
+| Sync paused | `max by (reason) (ghmirror_sync_paused{job="ghmirror"}) == 1` for 10m | `disk`: below `GHM_MIN_FREE`, free space or grow the volume. `disk_unknown`: the volume could never be measured. `rate_limit`: GitHub's global limit, normally over within the hour. |
+| Repositories failing | `ghmirror_repos{status="failing"} > 0` for 2h | Some repositories are not being backed up; `last_error` on the status page says why. |
+| Volume above 80% (own gauge) | `1 - ghmirror_disk_free_bytes / ghmirror_disk_total_bytes > 0.8` | The same as the volume alert above, from the disk guard's own measurement; works outside Kubernetes. |
+| Rate limit nearly exhausted | `ghmirror_github_rate_limit_remaining < 500` for 15m | The App is close to its API quota; raise `GHM_POLL_INTERVAL` or narrow `GHM_INCLUDE`. |
+| Disk cannot be measured | `increase(ghmirror_disk_probe_errors_total[15m]) > 0` | statfs on the data directory fails. The guard keeps its last answer, or pauses syncing if it never had one. |
+| Retention failing | `increase(ghmirror_retention_passes_total{outcome="error"}[2d]) > 0` | Some repository could not be expired; superseded history is kept longer than `GHM_RETENTION`. |
+
 <!-- integration: add scheduler, retention, github, http and auth alerts here -->
 
 ## Traces
@@ -90,8 +114,13 @@ with `service.version`. Pending spans are flushed at shutdown.
 | Span | Attributes |
 |---|---|
 | `git <command>` | `git.command`, `git.exit_code` |
+| `sync cycle` | `cycle.id` |
+| `repository sync` | `repo.id`, `sync.outcome` |
+| `github <METHOD> <endpoint template>` | `github.endpoint`, `http.status_code` |
 
-Spans never carry git arguments, output, URLs with credentials or tokens.
+Spans never carry git arguments, output, URLs with credentials or IDs, or
+tokens. Repository syncs and GitHub API calls are children of their cycle's
+span.
 
 ## Logs
 
@@ -110,7 +139,7 @@ error before that is a single plain line.
 | `error` | the failure, as text; never contains a token or git arguments |
 
 Each git child is logged at `debug` with its subcommand, outcome, exit code
-and duration. Records worth knowing:
+and duration; each GitHub API call with its endpoint template and status. Records worth knowing:
 
 - `another ghmirror process holds the writer lock: serving read-only` (warn):
   this process serves but does not mirror. `the writer lock is free` (error)

@@ -103,6 +103,8 @@ func TestIsAuthFailure(t *testing.T) {
 		"fatal: Authentication failed for 'https://github.com/a/b.git/'",
 		"fatal: could not read Username for 'https://github.com': terminal prompts disabled",
 		"fatal: could not read Password for 'https://x@github.com': No such device or address",
+		// The token stopped working after the ref advertisement.
+		"error: RPC failed; HTTP 401 curl 22 The requested URL returned error: 401\nfatal: expected flush after ref listing",
 	} {
 		if !IsAuthFailure(&Error{Command: "fetch", ExitCode: 128, Stderr: stderr}) {
 			t.Errorf("not recognised as an auth failure: %s", stderr)
@@ -112,6 +114,8 @@ func TestIsAuthFailure(t *testing.T) {
 		nil,
 		errors.New("authentication failed"),
 		&Error{Command: "fetch", ExitCode: 128, Stderr: "fatal: repository 'https://x/y' not found"},
+		&Error{Command: "fetch", ExitCode: 128, Stderr: "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403"},
+		&Error{Command: "fetch", ExitCode: 128, Stderr: "error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500"},
 		&Error{Command: "fetch", ExitCode: -1, Err: context.Canceled},
 	} {
 		if IsAuthFailure(err) {

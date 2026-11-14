@@ -13,11 +13,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/justin13888/ghmirror/internal/clock"
+	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
 )
 
 // deadline bounds every wait on the child process. These tests poll a real
@@ -126,22 +130,25 @@ type served struct {
 }
 
 // serve starts the real binary on a data directory with ephemeral ports and
-// waits until every service has started. The App and OIDC settings are
-// dummies; nothing external is contacted.
-func serve(t *testing.T, data string) *served {
+// waits until every service has started. GitHub is a fake API without
+// installations unless extra says otherwise (later variables win); the OIDC
+// settings are dummies. Nothing outside this machine is contacted.
+func serve(t *testing.T, data string, extra ...string) *served {
 	t.Helper()
+	gh := fakegithub.New(t, clock.System{})
 	p := &served{cmd: exec.Command(build(t)), stdout: &bytes.Buffer{}, exited: make(chan error, 1)} // no subcommand: serve
-	p.cmd.Env = []string{
+	p.cmd.Env = append([]string{
 		"PATH=" + os.Getenv("PATH"),
-		"GHM_APP_ID=1",
-		"GHM_APP_KEY_FILE=/nonexistent/app.pem",
+		"GHM_APP_ID=" + strconv.Itoa(fakegithub.AppID),
+		"GHM_APP_KEY_FILE=" + gh.KeyFile(false),
+		"GHM_GITHUB_API_URL=" + gh.URL,
 		"GHM_PUBLIC_URL=https://mirror.example.com",
 		"GHM_OIDC_ISSUER=https://id.example.com",
 		"GHM_OIDC_CLIENT_ID=ghmirror",
 		"GHM_DATA_DIR=" + data,
 		"GHM_HTTP_ADDR=127.0.0.1:0",
 		"GHM_OPS_ADDR=127.0.0.1:0",
-	}
+	}, extra...)
 	p.cmd.Stdout = p.stdout
 	stderr, err := p.cmd.StderrPipe()
 	if err != nil {

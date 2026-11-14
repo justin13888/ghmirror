@@ -43,6 +43,9 @@ type Metrics struct {
 	// Writer is 1 in the process that holds the single-writer lock and 0
 	// in one that serves read-only (cli).
 	Writer prometheus.Gauge
+
+	// SyncMetrics are defined in metrics_sync.go.
+	SyncMetrics
 }
 
 // NewMetrics creates a fresh registry with every ghmirror metric registered.
@@ -67,6 +70,7 @@ func NewMetrics() *Metrics {
 		"Repository maintenance runs by outcome (ok, error).", "outcome")
 	m.Writer = m.gauge("ghmirror_writer",
 		"Whether this process holds the single-writer lock and mirrors (1) or serves read-only (0).")
+	m.registerSync()
 	return m
 }
 

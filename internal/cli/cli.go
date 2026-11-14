@@ -1,7 +1,7 @@
 //go:build unix
 
 // Package cli is the command line of the ghmirror binary: subcommand
-// dispatch and the wiring of `serve` (docs/spec.md section 9).
+// dispatch and the wiring of `serve` (docs/spec/09-cli.md).
 package cli
 
 import (

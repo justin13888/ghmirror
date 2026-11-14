@@ -22,7 +22,7 @@ type CheckResult struct {
 
 // Readiness is the named set of checks /readyz evaluates. Checks say whether
 // the process can serve a request right now; sync freshness is deliberately
-// not one (docs/spec.md section 8): a mirror that is behind still serves.
+// not one (docs/spec/08-ops.md): a mirror that is behind still serves.
 // The zero value is usable and is ready.
 type Readiness struct {
 	// Timeout bounds each check; DefaultCheckTimeout when zero.

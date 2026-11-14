@@ -107,7 +107,7 @@ func fire(t *testing.T, s *serving, timer chan time.Time) {
 }
 
 // With the lock held elsewhere serve waits for it; when the wait runs out
-// it serves read-only and runs no writer service (docs/spec.md section 6).
+// it serves read-only and runs no writer service (docs/spec/06-state.md).
 func TestServeReadOnlyWhenTheLockIsHeld(t *testing.T) {
 	dir, layout, lock := heldDataDir(t, true)
 	staleTmp := filepath.Join(layout.Tmp, "in-use-by-the-writer")

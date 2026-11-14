@@ -1,5 +1,5 @@
 // Package config loads and validates ghmirror's configuration from the
-// environment and an optional YAML file (docs/spec.md section 10).
+// environment and an optional YAML file (docs/spec/10-config.md).
 package config
 
 import (

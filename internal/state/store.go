@@ -1,6 +1,6 @@
 // Package state is the SQLite store of operational state: which
 // repositories exist, how their syncs are going, and which names resolve to
-// them (docs/spec.md section 6). History lives in git, never here.
+// them (docs/spec/06-state.md). History lives in git, never here.
 package state
 
 import (

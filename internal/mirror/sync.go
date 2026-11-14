@@ -53,8 +53,7 @@ func (r *Repo) at(step Step) error {
 	return r.hook(step)
 }
 
-// Sync makes the live refs equal to upstream's, following docs/spec.md
-// section 3 steps 2 to 8. Every tip it overwrites or deletes is archived
+// Sync makes the live refs equal to upstream's, following docs/spec/03-sync.md steps 2 to 8. Every tip it overwrites or deletes is archived
 // before the live ref changes, so a kill at any point loses nothing.
 func (r *Repo) Sync(ctx context.Context, remoteURL string, creds *gitx.Credentials) (SyncResult, error) {
 	if err := checkRemoteURL(remoteURL); err != nil {

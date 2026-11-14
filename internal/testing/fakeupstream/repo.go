@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -39,6 +40,23 @@ func (s *Server) run(dir string, stdin []byte, args ...string) string {
 	}
 	return strings.TrimSpace(string(res.Stdout))
 }
+
+// Rename moves the repository to <URL>/<name>.git, as a rename or transfer
+// on GitHub does; the old URL stops working.
+func (r *Repo) Rename(name string) {
+	r.s.tb.Helper()
+	path := filepath.Join(r.s.root, name+".git")
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		r.s.tb.Fatalf("fakeupstream: %v", err)
+	}
+	if err := os.Rename(r.path, path); err != nil {
+		r.s.tb.Fatalf("fakeupstream: %v", err)
+	}
+	r.name, r.path = name, path
+}
+
+// Name is the path of the repository below the server URL, without ".git".
+func (r *Repo) Name() string { return r.name }
 
 // URL is the clone URL, without credentials.
 func (r *Repo) URL() string { return r.s.URL + "/" + r.name + ".git" }

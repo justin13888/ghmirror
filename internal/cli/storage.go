@@ -87,7 +87,7 @@ func (a *App) openStorage(ctx context.Context, c *Components) (err error) {
 		return nil
 	}
 
-	// The startup pass of docs/spec.md section 3. A repository that cannot
+	// The startup pass of docs/spec/03-sync.md. A repository that cannot
 	// be recovered is logged and left to its next sync: one damaged mirror
 	// must not keep every other one from being served.
 	if a.beforeRecovery != nil {

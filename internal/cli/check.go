@@ -11,13 +11,13 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/config"
 	"github.com/justin13888/ghmirror/internal/datadir"
 	"github.com/justin13888/ghmirror/internal/gitx"
 	"github.com/justin13888/ghmirror/internal/obs"
+	"github.com/justin13888/ghmirror/internal/retention"
 	"github.com/justin13888/ghmirror/internal/state"
 )
 
@@ -47,6 +47,16 @@ type CheckContext struct {
 	Layout *datadir.Layout
 	// Git is set by the git check.
 	Git *gitx.Runner
+
+	// listing holds the lines the running check wants below its own.
+	listing []string
+}
+
+// Listf adds a line to the list printed, indented, below the status line
+// of the check that is running: what a check found, item by item.
+func (cc *CheckContext) Listf(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	cc.listing = append(cc.listing, strings.Join(strings.Fields(line), " "))
 }
 
 // skipped is the error of a check that could not run.
@@ -98,6 +108,7 @@ func runChecks(ctx context.Context, w io.Writer, checks []Check, cc *CheckContex
 		case cerr != nil:
 			status, detail = "FAIL", cerr.Error()
 			failed++
+			cc.listing = nil // a list that stopped at the failure would mislead
 		default:
 			ok++
 		}
@@ -106,6 +117,12 @@ func runChecks(ctx context.Context, w io.Writer, checks []Check, cc *CheckContex
 		if _, err := fmt.Fprintf(w, "%-4s  %-*s  %s\n", status, width, c.Name, detail); err != nil {
 			return failed, err
 		}
+		for _, line := range cc.listing {
+			if _, err := fmt.Fprintf(w, "      %s\n", line); err != nil {
+				return failed, err
+			}
+		}
+		cc.listing = nil
 	}
 	_, err = fmt.Fprintf(w, "\n%d ok, %d failed, %d skipped\n", ok, failed, skip)
 	return failed, err
@@ -167,7 +184,7 @@ func checkDataDir(_ context.Context, cc *CheckContext) (string, error) {
 	if err := errors.Join(werr, serr, cerr, rerr); err != nil {
 		return "", fmt.Errorf("%s is not writable: %w", cfg.DataDir, err)
 	}
-	free, total, err := diskSpace(layout.Root)
+	free, total, err := retention.Statfs(layout.Root)
 	if err != nil {
 		return "", err
 	}
@@ -241,17 +258,6 @@ func checkStateDB(ctx context.Context, cc *CheckContext) (string, error) {
 	}
 	return fmt.Sprintf("schema version %d, %d repositories (%d ok, %d failing)",
 		version, total, counts[state.StatusOK], counts[state.StatusFailing]), nil
-}
-
-// diskSpace returns the bytes available to this user and the capacity of
-// the filesystem holding path.
-func diskSpace(path string) (free, total uint64, err error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, 0, fmt.Errorf("read free space of %s: %w", path, err)
-	}
-	bsize := uint64(st.Bsize) //nolint:gosec // G115: a block size is positive
-	return st.Bavail * bsize, st.Blocks * bsize, nil
 }
 
 func percent(part, whole uint64) float64 {

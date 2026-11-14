@@ -133,7 +133,7 @@ func TestInitWritesSpecConfig(t *testing.T) {
 	if got, want := r.Path(), filepath.Join(e.data, "repos", "42.git"); got != want {
 		t.Fatalf("path = %s, want %s", got, want)
 	}
-	// docs/spec.md section 2, spelled out here so that dropping a setting
+	// docs/spec/02-data-layout.md, spelled out here so that dropping a setting
 	// from the code fails this test. gc.auto=0 and gc.pruneExpire=never in
 	// particular are what keeps git from ever deleting an object on its own.
 	want := []string{

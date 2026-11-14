@@ -54,6 +54,11 @@ func ExitCode(err error) int {
 
 // IsAuthFailure reports whether git failed because the remote rejected or
 // demanded credentials, which callers answer by refreshing the token once.
+//
+// A token can also stop working between two requests of one git command
+// (it expired or was revoked after the ref advertisement was served). Git
+// does not ask for credentials again then; the POST fails with "RPC failed;
+// HTTP 401 ... The requested URL returned error: 401".
 func IsAuthFailure(err error) bool {
 	var e *Error
 	if !errors.As(err, &e) {
@@ -61,6 +66,7 @@ func IsAuthFailure(err error) bool {
 	}
 	s := strings.ToLower(e.Stderr)
 	return strings.Contains(s, "authentication failed") ||
+		strings.Contains(s, "returned error: 401") ||
 		strings.Contains(s, "could not read username") ||
 		strings.Contains(s, "could not read password") ||
 		strings.Contains(s, "terminal prompts disabled")
