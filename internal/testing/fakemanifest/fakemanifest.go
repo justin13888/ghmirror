@@ -53,6 +53,7 @@ type Server struct {
 	failStatus  int
 	expire      bool
 	redirectAs  string
+	fixedID     int64
 	pem         string
 }
 
@@ -116,6 +117,15 @@ func (s *Server) RedirectWithState(state string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.redirectAs = state
+}
+
+// IssueApp makes every conversion from now on return this App ID and private
+// key (PEM) instead of generated ones: the credentials of an App that another
+// fake, such as fakegithub, accepts.
+func (s *Server) IssueApp(id int64, keyPEM string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fixedID, s.pem = id, keyPEM
 }
 
 // Submissions returns every manifest posted so far.
@@ -211,7 +221,11 @@ func (s *Server) convert(w http.ResponseWriter, r *http.Request) {
 	if sub.Org != "" {
 		owner = sub.Org
 	}
-	app := App{ID: s.nextID, Slug: slug, HTMLURL: s.URL + "/apps/" + slug, PEM: s.pem}
+	id := s.nextID
+	if s.fixedID != 0 {
+		id = s.fixedID
+	}
+	app := App{ID: id, Slug: slug, HTMLURL: s.URL + "/apps/" + slug, PEM: s.pem}
 	s.apps = append(s.apps, app)
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{
