@@ -252,6 +252,22 @@ func TestClientDisconnectKillsChild(t *testing.T) {
 	}
 }
 
+// The number of slots is exported, so that an alert on "every slot in use"
+// compares with what this process actually allows.
+func TestSlotCapacityIsExported(t *testing.T) {
+	e := newEnv(t, Options{})
+	if got := testutil.ToFloat64(e.Metrics.UploadPackSlots); got != 16 || DefaultMaxConcurrent != 16 {
+		t.Errorf("ghmirror_upload_pack_slots = %v by default, want %d (docs/spec/07-http.md says 16)", got, DefaultMaxConcurrent)
+	}
+}
+
+func TestConfiguredSlotCapacityIsExported(t *testing.T) {
+	e := newEnv(t, Options{MaxConcurrent: 3})
+	if got := testutil.ToFloat64(e.Metrics.UploadPackSlots); got != 3 {
+		t.Errorf("ghmirror_upload_pack_slots = %v with 3 slots", got)
+	}
+}
+
 func TestNewRequiresOptions(t *testing.T) {
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("New accepted empty options")

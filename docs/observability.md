@@ -79,6 +79,7 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_http_request_duration_seconds` | histogram | `route` | Duration of requests on the public port by route template. |
 | `ghmirror_render_fallbacks_total` | counter | `kind` | READMEs and files shown as plain text because rendering was refused, busy or over its time budget, by kind (markdown, highlight). |
 | `ghmirror_upload_pack_in_flight` | gauge | | Smart-HTTP git children currently running. |
+| `ghmirror_upload_pack_slots` | gauge | | Smart-HTTP git children that may run at once; further requests get 503. |
 | `ghmirror_upload_pack_requests_total` | counter | `outcome` | Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden, unsynced). |
 
 Label values are fixed sets. The `command` label is the git subcommand only
@@ -109,7 +110,7 @@ severities. The expressions assume the scrape job is called `ghmirror`.
 | `GhmirrorPublicPortFailing` | critical | `sum(rate(ghmirror_http_requests_total{code=~"5..",code!="503"}[10m])) / sum(rate(ghmirror_http_requests_total[10m])) > 0.05` for 10m | Pages or clones end in server errors; the `ERROR` and `WARN` log records name the route and the cause. |
 | `GhmirrorReadersTurnedAway` | warning | `sum(rate(ghmirror_http_requests_total{code="503"}[10m])) > 0.1` for 10m | The page, download or bundle slots are full: someone is crawling the mirror, or git is slow (check the volume). |
 | `GhmirrorClonesTurnedAway` | warning | `increase(ghmirror_upload_pack_requests_total{outcome="busy"}[15m]) > 0` | Every upload-pack slot is in use; clones get `503` and retry. Usually CI fan-out; shallow or partial clones cost less. |
-| `GhmirrorCloneSlotsSaturated` | warning | `ghmirror_upload_pack_in_flight >= 16` for 15m | The same, sustained: every slot has been in use for 15 minutes. |
+| `GhmirrorCloneSlotsSaturated` | warning | `ghmirror_upload_pack_in_flight >= (ghmirror_upload_pack_slots > 0)` for 15m | The same, sustained: every slot has been in use for 15 minutes. |
 | `GhmirrorClonesFailing` | warning | `sum(rate(ghmirror_upload_pack_requests_total{outcome="error"}[15m])) / sum(rate(ghmirror_upload_pack_requests_total[15m])) > 0.2` for 15m | upload-pack fails for many requests: a damaged mirror, a full disk, or clients sending bad requests. |
 | `GhmirrorAuthenticationFailuresSpiking` | warning | `sum(rate(ghmirror_auth_failures_total{kind!="rate_limited"}[10m])) > 1` for 10m | Someone is guessing, or an automation holds a clone credential past its 24 hours (`kind="credential"`), or sign-in is broken at the identity provider (`kind="callback"`). |
 | `GhmirrorFailuresBeingRateLimited` | info | `increase(ghmirror_auth_failures_total{kind="rate_limited"}[15m]) > 0` | One client keeps presenting bad credentials. Valid sessions and credentials are unaffected. |

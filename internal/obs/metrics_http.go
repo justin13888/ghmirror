@@ -16,6 +16,9 @@ type HTTPMetrics struct {
 	// UploadPackInFlight is the number of upload-pack children running
 	// (githttp).
 	UploadPackInFlight prometheus.Gauge
+	// UploadPackSlots is how many upload-pack children may run at once
+	// (githttp); what UploadPackInFlight is compared with.
+	UploadPackSlots prometheus.Gauge
 	// AuthFailures counts refused authentication attempts by kind (auth).
 	AuthFailures *prometheus.CounterVec
 	// RenderFallbacks counts READMEs and files shown as plain text because
@@ -33,6 +36,8 @@ func (m *Metrics) registerHTTP() {
 		"Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden, unsynced).", "outcome")
 	m.UploadPackInFlight = m.gauge("ghmirror_upload_pack_in_flight",
 		"Smart-HTTP git children currently running.")
+	m.UploadPackSlots = m.gauge("ghmirror_upload_pack_slots",
+		"Smart-HTTP git children that may run at once; further requests get 503.")
 	m.AuthFailures = m.counterVec("ghmirror_auth_failures_total",
 		"Refused authentication attempts by kind (callback, credential, session, csrf, rate_limited).", "kind")
 	m.RenderFallbacks = m.counterVec("ghmirror_render_fallbacks_total",
@@ -45,6 +50,7 @@ func (m *Metrics) touchHTTP() {
 	m.HTTPDuration.WithLabelValues("/").Observe(1)
 	m.UploadPack.WithLabelValues("ok").Inc()
 	m.UploadPackInFlight.Set(1)
+	m.UploadPackSlots.Set(16)
 	m.AuthFailures.WithLabelValues("credential").Inc()
 	m.RenderFallbacks.WithLabelValues("markdown").Inc()
 }

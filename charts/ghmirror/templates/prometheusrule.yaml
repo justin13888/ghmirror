@@ -67,7 +67,7 @@ spec:
           (printf "increase(ghmirror_upload_pack_requests_total{%s,outcome=\"busy\"}[15m]) > 0" $job)
           "Every upload-pack slot is in use; clones get 503 and retry. Usually CI fan-out; shallow or partial clones cost less.") | nindent 8 }}
         {{- include "ghmirror.alert" (list . "GhmirrorCloneSlotsSaturated" "warning" "15m"
-          (printf "ghmirror_upload_pack_in_flight{%s} >= 16" $job)
+          (printf "ghmirror_upload_pack_in_flight{%s} >= (ghmirror_upload_pack_slots{%s} > 0)" $job $job)
           "Every upload-pack slot has been in use for 15 minutes; clones get 503 and retry.") | nindent 8 }}
         {{- include "ghmirror.alert" (list . "GhmirrorClonesFailing" "warning" "15m"
           (printf "sum(rate(ghmirror_upload_pack_requests_total{%s,outcome=\"error\"}[15m])) / sum(rate(ghmirror_upload_pack_requests_total{%s}[15m])) > 0.2" $job $job)

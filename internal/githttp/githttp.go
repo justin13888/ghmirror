@@ -133,6 +133,7 @@ func New(opts Options) (*Handler, error) {
 	if h.metrics == nil {
 		h.metrics = obs.NewMetrics()
 	}
+	h.metrics.UploadPackSlots.Set(float64(n))
 	return h, nil
 }
 
