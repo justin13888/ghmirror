@@ -92,6 +92,15 @@ The expressions assume the scrape job is called `ghmirror`.
 | Volume above 80% | `kubelet_volume_stats_used_bytes{persistentvolumeclaim="ghmirror-data"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim="ghmirror-data"} > 0.8` | Grow the volume before the disk guard (`GHM_MIN_FREE`) pauses syncing. Outside Kubernetes use the node exporter's `node_filesystem_avail_bytes`. |
 | History rewritten | `increase(ghmirror_sync_ref_changes_total{kind=~"force\|delete"}[1h]) > 50` | Informational: upstream is rewriting or deleting a lot. The old tips are under `refs/ghmirror/archive/` for the retention window. |
 
+| No completed cycle | `time() - ghmirror_sync_last_completed_cycle_timestamp_seconds{job="ghmirror"} > 900` for 5m, on the writer | No cycle has completed for 15 minutes (use three poll intervals if that is longer): discovery is failing or syncing is paused. The next three alerts say which. `GHM_HEALTHCHECK_PING_URL` reports the same to an outside monitor. |
+| Discovery failing | `increase(ghmirror_discovery_runs_total{outcome="incomplete"}[30m]) > 3` | GitHub's listings fail or do not add up (an outage, a revoked permission, a suspended App). Known repositories keep syncing; nothing is orphaned meanwhile. The `discovery incomplete` log record names the cause. |
+| Sync paused | `max by (reason) (ghmirror_sync_paused{job="ghmirror"}) == 1` for 10m | `disk`: below `GHM_MIN_FREE`, free space or grow the volume. `disk_unknown`: the volume could never be measured. `rate_limit`: GitHub's global limit, normally over within the hour. |
+| Repositories failing | `ghmirror_repos{status="failing"} > 0` for 2h | Some repositories are not being backed up; `last_error` on the status page says why. |
+| Volume above 80% (own gauge) | `1 - ghmirror_disk_free_bytes / ghmirror_disk_total_bytes > 0.8` | The same as the volume alert above, from the disk guard's own measurement; works outside Kubernetes. |
+| Rate limit nearly exhausted | `ghmirror_github_rate_limit_remaining < 500` for 15m | The App is close to its API quota; raise `GHM_POLL_INTERVAL` or narrow `GHM_INCLUDE`. |
+| Disk cannot be measured | `increase(ghmirror_disk_probe_errors_total[15m]) > 0` | statfs on the data directory fails. The guard keeps its last answer, or pauses syncing if it never had one. |
+| Retention failing | `increase(ghmirror_retention_passes_total{outcome="error"}[2d]) > 0` | Some repository could not be expired; superseded history is kept longer than `GHM_RETENTION`. |
+
 <!-- integration: add scheduler, retention, github, http and auth alerts here -->
 
 ## Traces

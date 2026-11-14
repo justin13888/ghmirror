@@ -5,12 +5,20 @@ file of that number in this directory.
 
 Discovery, every cycle: list installations (`GET /app/installations`), then
 each installation's repositories (`GET /installation/repositories`, 100 per
-page). A listing counts only if every page returned 200, every page reported
-the same `total_count`, and the number of distinct IDs collected equals it.
-Discovery is all or nothing: if the installation listing or any installation's
-repository listing failed or is incomplete, nothing changes for any repository
-(what one listing lacks may have moved to the installation whose listing
-failed).
+page). Pages are followed while the `Link` header names a next one; a short
+page never ends a listing. A listing counts only if every page returned 200
+and the number of distinct IDs collected equals what GitHub says there is:
+`installations_count` of `GET /app` for installations; `total_count`, the same
+on every page, for repositories.
+
+What a complete listing shows is applied installation by installation: new
+repositories, renames, transfers, reappearances. One installation whose listing
+fails does not keep the others' repositories from being mirrored. What a
+listing does not show counts only when the installations listing and every
+installation's repository listing were complete: a repository absent from one
+may have moved to the installation whose listing failed. A failed installations
+listing changes nothing. Any failed listing makes the discovery incomplete,
+which is reported (log, metric, status page) and is not a pause.
 
 - Repositories are tracked by GitHub repo ID. A rename or transfer updates the
   name; the old name keeps resolving while no other repository holds it.
@@ -25,15 +33,18 @@ failed).
   Reappearing in a complete listing resets the count and makes an orphaned,
   suspended, skipped or expired repository `pending` again. Git errors never
   cause orphaning.
-- A repository missing from the last complete listing is not fetched until it
-  is listed again.
+- A repository keeps being fetched until it is actually `orphaned`; being
+  absent from one or two listings does not stop its syncs.
 - A directory `repos/<id>.git` with no state row that no listing names (after
   the state DB was lost) gets a row under the placeholder name
   `-unlisted-/<id>` and is counted as missing like any other; it is never
-  fetched and never deleted outside retention.
+  fetched and never deleted outside retention. While any installation is
+  suspended such a directory is held instead, not counted: it may belong to
+  the installation that cannot be listed.
 
 A cycle starts every `poll_interval` (default 2m): discovery, then every due
-repository is handed to the `workers` (default 4) goroutines. A cycle does not
+repository (one whose next attempt has come, or lies further ahead than any
+backoff can reach, which only a clock set back explains) is handed to the `workers` (default 4) goroutines. A cycle does not
 wait for the previous one: a repository still queued or syncing is not queued
 again, and a slow or hanging one occupies one worker and delays nobody else. A
 cycle is complete when discovery was complete, nothing was paused and every
@@ -80,10 +91,20 @@ Failure handling: per-repository exponential backoff with jitter, capped at 1h
 (`poll_interval` doubled per consecutive failure, the actual delay drawn from
 the upper half of that); one failing repository never blocks another. Failing
 to obtain an installation token is the API's failure, not the repository's: the
-repository is skipped and keeps its status. On 403/429 from the API honour
-`retry-after`, else wait for `x-ratelimit-reset` when remaining is 0, else back
-off from 1 minute, doubling; no pause is longer than 1h. This pause is global:
-until it ends no API request is sent and no repository is fetched.
+repository is skipped and keeps its status, and a first sync creates no
+directory before it has a token.
+
+Rate limits: a 429 is always one. A 403 is one only when GitHub says so:
+`retry-after`, `x-ratelimit-remaining: 0`, or a message naming a rate limit or
+abuse detection. Any other 403 (a missing permission, a suspended
+installation) is an ordinary error of that request and pauses nothing. On a
+rate limit honour `retry-after`, else wait for `x-ratelimit-reset` when
+remaining is 0, else back off from 1 minute, doubling per endpoint until that
+endpoint succeeds again; no pause is longer than 1h. A primary limit (remaining
+0, no `retry-after`, not named secondary or abuse) pauses only the credential
+that used its quota up: one installation's token, or the App JWT. Every other
+limit is global: until it ends no API request is sent and no repository is
+fetched.
 
 Credentials: the App JWT is RS256, `iat` 60s in the past, `exp` 9 minutes
 ahead. Installation tokens are cached and refreshed 10 minutes before expiry; a

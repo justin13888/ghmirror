@@ -16,8 +16,15 @@ file of that number in this directory.
   the window are removed by the same daily pass; the state row becomes
   `expired`. An expired repository that is listed and allowed again is mirrored
   from scratch.
+- Retention deletes by age, so it runs only when a complete discovery
+  succeeded on the current clock within the last 15 minutes (or two poll
+  intervals, if that is longer): GitHub accepting the App JWT bounds the
+  clock's error to minutes. Otherwise the pass is postponed; a clock that
+  jumped ahead while GitHub was unreachable deletes nothing.
 - Disk guard: `min_free` (default `10%`, or a size such as `5GiB`). While free
   space on the data volume is below it, fetching and maintenance pause, serving
   continues, and the retention pass still runs: at once when the guard trips,
   then daily as usual. It resumes without a restart. Fetches already running
-  when the guard trips are not interrupted.
+  when the guard trips are not interrupted; discovery continues. When the
+  volume cannot be measured the last answer stands, and if it could never be
+  measured the guard is tripped (reason `disk_unknown`) until it can.
