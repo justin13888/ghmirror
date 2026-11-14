@@ -1,0 +1,85 @@
+# The test doubles (test/e2e/fakes): the GitHub API and git upstream ghmirror
+# mirrors from and the OIDC provider it signs users in with; and a pod that
+# is nobody in particular, for the NetworkPolicy checks. __FAKES_IMAGE__ is
+# replaced by scripts/e2e-k8s.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakes
+  namespace: ghmirror
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fakes}
+  template:
+    metadata:
+      labels:
+        app: fakes
+        # networkPolicy.opsFrom in the HelmRelease lets this label scrape.
+        e2e.ghmirror/scraper: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: fakes
+          image: __FAKES_IMAGE__
+          imagePullPolicy: Always
+          args:
+            # The issuer is this Service's name: ghmirror reaches it in the
+            # cluster, the test's browser through a port-forward
+            # (test/e2e/signin, -resolve).
+            - -oidc-issuer=http://fakes.ghmirror.svc.cluster.local:8083
+            - -oidc-client-secret=e2e-k8s-client-secret
+          ports:
+            - {name: api, containerPort: 8080}
+            - {name: git, containerPort: 8081}
+            - {name: admin, containerPort: 8082}
+            - {name: oidc, containerPort: 8083}
+          readinessProbe:
+            httpGet: {path: /healthz, port: admin}
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakes
+  namespace: ghmirror
+spec:
+  selector: {app: fakes}
+  ports:
+    - {name: api, port: 8080, targetPort: api}
+    - {name: git, port: 8081, targetPort: git}
+    - {name: oidc, port: 8083, targetPort: oidc}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: outsider
+  namespace: ghmirror
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: outsider}
+  template:
+    metadata:
+      labels: {app: outsider}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: outsider
+          image: __FAKES_IMAGE__
+          imagePullPolicy: Always
+          command: ["sleep", "86400"]

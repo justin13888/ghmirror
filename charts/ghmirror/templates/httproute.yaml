@@ -1,0 +1,38 @@
+{{- if .Values.httpRoute.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "ghmirror.fullname" . }}
+  labels:
+    {{- include "ghmirror.labels" . | nindent 4 }}
+    {{- with .Values.httpRoute.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.httpRoute.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+    {{- toYaml .Values.httpRoute.parentRefs | nindent 4 }}
+  hostnames:
+    {{- toYaml .Values.httpRoute.hostnames | nindent 4 }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ include "ghmirror.fullname" . }}
+          port: {{ .Values.service.port }}
+      {{- if or .Values.httpRoute.timeouts.request .Values.httpRoute.timeouts.backendRequest }}
+      # A clone is one long response; see values.yaml.
+      timeouts:
+        {{- with .Values.httpRoute.timeouts.request }}
+        request: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.httpRoute.timeouts.backendRequest }}
+        backendRequest: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+{{- end }}

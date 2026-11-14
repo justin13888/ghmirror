@@ -1,0 +1,86 @@
+# Builds the multi-arch image and packages the chart; with `publish` it also
+# pushes both to ghcr.io. Called by release-please.yml when a release was
+# created, and by ci.yml on every pull request without publishing, so that a
+# broken release build is found before the release.
+#
+# No `permissions` here on purpose: a called workflow can only narrow what its
+# caller grants. The caller grants `packages: write` for a release and only
+# `contents: read` for the dry run.
+name: Release artifacts
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version without a leading v (X.Y.Z)
+        required: true
+        type: string
+      publish:
+        description: Push the image and the chart to ghcr.io
+        required: true
+        type: boolean
+env:
+  MISE_LOCKED: "1"
+  IMAGE: ghcr.io/justin13888/ghmirror
+  CHART_REGISTRY: oci://ghcr.io/justin13888/charts
+jobs:
+  image:
+    name: Image (linux/amd64, linux/arm64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Only the runtime stage's package installation is emulated; the Go
+      # build cross-compiles on the runner's own architecture.
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: inputs.publish
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern=v{{version}},value=v${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ inputs.version }}
+            type=raw,value=latest,enable=${{ inputs.publish }}
+          labels: |
+            org.opencontainers.image.title=ghmirror
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.version=v${{ inputs.version }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ inputs.publish }}
+          build-args: VERSION=v${{ inputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  chart:
+    name: Chart
+    # The chart is only published once the image it runs exists.
+    needs: image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - name: Package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: mise run chart:package -- "$VERSION"
+      - name: Push
+        if: inputs.publish
+        env:
+          VERSION: ${{ inputs.version }}
+          HELM_REGISTRY_USERNAME: ${{ github.actor }}
+          HELM_REGISTRY_PASSWORD: ${{ github.token }}
+        run: mise run chart:push -- "$VERSION"

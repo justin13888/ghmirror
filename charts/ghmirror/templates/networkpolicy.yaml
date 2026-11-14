@@ -1,0 +1,54 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ghmirror.fullname" . }}
+  labels:
+    {{- include "ghmirror.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ghmirror.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The mirror: from the listed peers, or from anywhere when none is listed.
+    - ports:
+        - port: http
+          protocol: TCP
+      {{- with .Values.networkPolicy.httpFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- with .Values.networkPolicy.opsFrom }}
+    # The ops port: only the listed peers (Prometheus).
+    - ports:
+        - port: ops
+          protocol: TCP
+      from:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+  egress:
+    {{- if .Values.networkPolicy.egress.dns }}
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- end }}
+    {{- /* TCP ports open to anywhere: 443 for GitHub, and whatever the OIDC
+           issuer and the OTLP collector listen on when that is another port. */}}
+    {{- $ports := list }}
+    {{- if .Values.networkPolicy.egress.https }}{{ $ports = append $ports 443 }}{{ end }}
+    {{- if .Values.networkPolicy.egress.oidcIssuer }}{{ $ports = append $ports (include "ghmirror.urlPort" .Values.oidc.issuer | int) }}{{ end }}
+    {{- if and .Values.networkPolicy.egress.otlp .Values.otlp.endpoint }}{{ $ports = append $ports (include "ghmirror.urlPort" .Values.otlp.endpoint | int) }}{{ end }}
+    {{- with $ports | uniq }}
+    - ports:
+        {{- range . }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- with .Values.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

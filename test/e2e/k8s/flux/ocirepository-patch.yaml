@@ -1,0 +1,13 @@
+# The chart comes from the cluster's local registry, over plain http. The
+# version selector stays the README's (`semver: "0.x"`): the test pushes the
+# chart at the version the first release will have.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: ghmirror
+  namespace: ghmirror
+spec:
+  url: oci://__REGISTRY_POD__/charts/ghmirror
+  insecure: true
+  # The README's pull secret is for ghcr.io; the local registry has none.
+  secretRef: null

@@ -1,0 +1,53 @@
+# The image from the local registry, the fakes in place of GitHub and of the
+# user's identity provider, and a network policy that has to let exactly
+# those through.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ghmirror
+  namespace: ghmirror
+spec:
+  interval: 1m
+  timeout: 5m
+  values:
+    publicUrl: http://127.0.0.1:18080
+    github:
+      appId: 4242
+    oidc:
+      issuer: http://fakes.ghmirror.svc.cluster.local:8083
+      clientId: ghmirror-test
+      clientSecret:
+        existingSecret: ghmirror-oidc
+    exclude: ["acme/secret-*"]
+    pollInterval: 5s
+    imagePullSecrets: null
+    # The volume is a directory on the node's disk, which on a CI runner is
+    # often more than 90% full: the default guard (10% free) would pause
+    # every sync.
+    minFree: 500MB
+    persistence:
+      size: 1Gi
+    image:
+      repository: __REGISTRY_NODE__/ghmirror
+      tag: e2e
+      pullPolicy: Always
+    extraEnv:
+      - name: GHM_GITHUB_API_URL
+        value: http://fakes.ghmirror.svc.cluster.local:8080
+      - name: GHM_GITHUB_URL
+        value: http://fakes.ghmirror.svc.cluster.local:8081
+    networkPolicy:
+      enabled: true
+      opsFrom:
+        - podSelector:
+            matchLabels:
+              e2e.ghmirror/scraper: "true"
+      extraEgress:
+        - to:
+            - podSelector:
+                matchLabels: {app: fakes}
+          ports:
+            - {port: 8080, protocol: TCP}
+            - {port: 8081, protocol: TCP}
+    # The OIDC provider's port (8083) is opened by the chart itself, from
+    # oidc.issuer.

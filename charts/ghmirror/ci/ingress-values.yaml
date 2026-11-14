@@ -1,0 +1,18 @@
+# Exposed through an Ingress.
+publicUrl: https://mirror.example.com
+github:
+  appId: 123456
+  privateKey:
+    existingSecret: ghmirror-github-app
+oidc:
+  issuer: https://id.example.com
+  clientId: ghmirror
+ingress:
+  enabled: true
+  className: nginx
+  host: mirror.example.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  tls:
+    secretName: mirror-example-com-tls

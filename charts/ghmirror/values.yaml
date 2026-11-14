@@ -1,0 +1,182 @@
+# ghmirror chart values. Settings without a default here use the binary's own
+# default (docs/spec/10-config.md). The chart never creates a Secret holding a
+# credential: it references Secrets that already exist.
+
+# -- REQUIRED. The https URL users reach the mirror at.
+publicUrl: ""
+
+github:
+  # -- REQUIRED. The GitHub App's numeric ID.
+  appId: ""
+  privateKey:
+    # -- REQUIRED. Name of an existing Secret holding the App's private key (PEM).
+    existingSecret: ""
+    # -- The key inside that Secret.
+    key: private-key.pem
+
+oidc:
+  # -- REQUIRED. The OpenID Connect issuer URL.
+  issuer: ""
+  # -- REQUIRED. The client registered for ghmirror, redirect URI
+  # `<publicUrl>/auth/callback`.
+  clientId: ""
+  clientSecret:
+    # -- Name of an existing Secret holding the client secret. Leave empty for
+    # a public client (PKCE only).
+    existingSecret: ""
+    # -- The key inside that Secret.
+    key: client-secret
+
+# -- Repositories to mirror, as `owner/repo` globs. Empty: everything the App
+# can read.
+include: []
+# -- Repositories never to mirror, as `owner/repo` globs.
+exclude: []
+skipArchived: false
+skipForks: false
+# -- Time between sync cycles (binary default `2m`).
+pollInterval: ""
+# -- Concurrent repository syncs (binary default 4).
+workers: null
+# -- How long history upstream discarded is kept: a duration such as `365d`,
+# or `forever` (binary default `365d`).
+retention: ""
+# -- Syncing pauses below this much free space on the volume: a percentage or
+# a size such as `5GiB` (binary default `10%`).
+minFree: ""
+# -- debug, info, warn or error (binary default `info`).
+logLevel: ""
+# -- URL requested after every completed sync cycle (a dead man's switch).
+healthcheckPingUrl: ""
+
+otlp:
+  # -- OTLP/HTTP endpoint for traces, e.g. `http://otel-collector:4318`.
+  # Sets OTEL_EXPORTER_OTLP_ENDPOINT. Empty: no traces.
+  endpoint: ""
+
+# -- Extra environment variables for the container (a list of EnvVar).
+extraEnv: []
+
+image:
+  repository: ghcr.io/justin13888/ghmirror
+  # -- Defaults to `v<appVersion>`.
+  tag: ""
+  # -- Pin by digest (`sha256:...`); when set it takes precedence over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+persistence:
+  # -- Size of the data volume: the repositories plus the retained history.
+  size: 50Gi
+  # -- StorageClass of the data volume. Empty: the cluster default. It must
+  # be a real filesystem with working file locks (not NFS without them).
+  storageClass: ""
+
+# No CPU limit on purpose: git is bursty and throttling only slows syncs. Set
+# a memory limit that fits your largest repository if you want one.
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+
+# -- The startup probe allows `periodSeconds * failureThreshold` (default one
+# hour). /healthz answers as soon as the process is up, startup recovery
+# included, so this only has to cover a slow volume attach and image start.
+startupProbe:
+  periodSeconds: 5
+  failureThreshold: 720
+
+serviceAccount:
+  # -- Create a dedicated ServiceAccount. Its token is never mounted.
+  create: true
+  # -- Name to use; defaults to the release's full name when created,
+  # `default` otherwise.
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+
+service:
+  # -- Port of the `http` Service (the mirror itself).
+  port: 8080
+  annotations: {}
+
+# Gateway API route to the `http` Service.
+httpRoute:
+  enabled: false
+  # -- REQUIRED when enabled: the Gateways to attach to.
+  parentRefs: []
+  # -- REQUIRED when enabled: the hostnames to match.
+  hostnames: []
+  annotations: {}
+  labels: {}
+  # A clone of a large repository is one long response, so the usual 15-60s
+  # gateway default cuts it off. One hour by default; "0s" disables the
+  # timeout where the implementation supports that; empty omits the field.
+  timeouts:
+    request: 1h
+    backendRequest: 1h
+
+ingress:
+  enabled: false
+  className: ""
+  # -- REQUIRED when enabled.
+  host: ""
+  # -- Controller-specific settings go here; raise the proxy read/send
+  # timeouts and turn off response buffering for long clones (for
+  # ingress-nginx: `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"`
+  # and `nginx.ingress.kubernetes.io/proxy-buffering: "off"`).
+  annotations: {}
+  tls:
+    # -- Name of the TLS Secret for the host. Empty: no `tls` section (TLS is
+    # terminated elsewhere or by the controller's default certificate).
+    secretName: ""
+
+# Prometheus Operator scrape of the ops port.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+
+# Prometheus Operator alert rules (docs/observability.md).
+prometheusRule:
+  enabled: false
+  labels: {}
+  # -- Extra labels on every alert, e.g. for routing.
+  alertLabels: {}
+  # -- Seconds without a completed sync cycle before GhmirrorNoCompletedCycle
+  # fires. Empty: three times pollInterval, at least 900.
+  cycleStaleSeconds: null
+
+networkPolicy:
+  enabled: false
+  # -- Peers (NetworkPolicyPeer) allowed to reach the mirror on 8080. Empty:
+  # anyone.
+  httpFrom: []
+  # -- Peers allowed to reach the ops port 9090 (Prometheus). Empty: nobody
+  # but the kubelet, whose probes network policies do not block. Required
+  # when serviceMonitor.enabled, or the scrapes would be dropped.
+  opsFrom: []
+  egress:
+    # -- Allow DNS (port 53, UDP and TCP).
+    dns: true
+    # -- Allow TCP 443 to anywhere: the GitHub API and git over https.
+    https: true
+    # -- Allow the TCP port of oidc.issuer to anywhere (443 for https, or the
+    # port in the URL for an issuer inside the cluster).
+    oidcIssuer: true
+    # -- Allow the TCP port of otlp.endpoint to anywhere, when it is set.
+    otlp: true
+  # -- Extra egress rules (NetworkPolicyEgressRule), for anything the
+  # switches above do not cover or to name a destination exactly.
+  extraEgress: []

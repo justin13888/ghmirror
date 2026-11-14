@@ -32,6 +32,10 @@ postinstall = "hk install --mise"
 description = "Build the ghmirror binary into ./bin"
 run = "go build -trimpath -o bin/ghmirror ./cmd/ghmirror"
 
+[tasks.image]
+description = "Build the container image with podman or docker (IMAGE, VERSION, CONTAINER_ENGINE)"
+run = "scripts/image.sh"
+
 [tasks.fmt]
 description = "Format Go code"
 run = "golangci-lint fmt"
@@ -49,7 +53,7 @@ description = "Lint Go code and apply automatic fixes"
 run = "golangci-lint run --fix ./..."
 
 [tasks.test]
-description = "All Go tests with the race detector; needs no external infrastructure"
+description = "Unit and package tests with the race detector; needs no external infrastructure"
 env = { CGO_ENABLED = "1" }
 run = "go test -race -count=1 ./..."
 
@@ -57,6 +61,42 @@ run = "go test -race -count=1 ./..."
 description = "Tests with coverage; fails under 80% of lines in internal/"
 env = { CGO_ENABLED = "1" }
 run = "scripts/cover.sh 80"
+
+[tasks.e2e]
+description = "End-to-end: the real binary against the fake GitHub API and git upstream (test/e2e)"
+# These tests wait on a real process with deadlines: do not compete with the
+# coverage run for the machine when both are part of `check`.
+wait_for = ["cover"]
+env = { CGO_ENABLED = "1" }
+run = "go test -tags e2e -race -count=1 ./test/e2e/"
+
+[tasks."e2e:dex"]
+description = "End-to-end: OIDC sign-in of the real binary against a real Dex in a container (needs podman or docker)"
+run = "go test -tags e2e_dex -count=1 -v ./test/e2e/dex/"
+
+[tasks."e2e:k8s"]
+description = "End-to-end: image, chart and Flux on a throwaway k3d cluster (needs docker, or podman's docker socket)"
+run = "scripts/e2e-k8s.sh"
+
+[tasks."chart:lint"]
+description = "helm lint --strict for every scenario in charts/ghmirror/ci"
+run = "scripts/chart.sh lint"
+
+[tasks."chart:validate"]
+description = "Render every chart scenario and validate it with kubeconform against two Kubernetes versions"
+run = "scripts/chart.sh validate"
+
+[tasks."chart:invariants"]
+description = "Chart invariants: one replica, no Secrets, hardened pod, required values, alert metrics exist"
+run = "go test -tags chart -count=1 ./test/chart/"
+
+[tasks."chart:package"]
+description = "Package the chart at a version into ./dist (release step): mise run chart:package -- X.Y.Z"
+run = "scripts/chart.sh package"
+
+[tasks."chart:push"]
+description = "Push the packaged chart to CHART_REGISTRY (release step; CI only)"
+run = "scripts/chart.sh push"
 
 [tasks.fuzz]
 description = "Run every fuzz target briefly (FUZZTIME, default 10s each)"
@@ -80,7 +120,7 @@ run = "actionlint"
 
 [tasks."shell:lint"]
 description = "Lint shell scripts"
-run = "shellcheck scripts/*.sh"
+run = "shellcheck scripts/*.sh test/e2e/k8s/*.sh"
 
 [tasks."mod:tidy:check"]
 description = "Fail if go.mod / go.sum are not tidy"
@@ -107,5 +147,9 @@ depends = [
   "actions:lint",
   "shell:lint",
   "cover",
+  "e2e",
+  "chart:lint",
+  "chart:validate",
+  "chart:invariants",
   "vuln",
 ]

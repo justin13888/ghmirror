@@ -1,0 +1,57 @@
+# ghmirror with podman compose or docker compose: one service, one volume, no
+# database.
+#
+#   cp .env.example .env    # fill in the five required settings
+#   mkdir -p secrets        # put the GitHub App's private key in secrets/app.pem
+#   podman compose up -d    # or: docker compose up -d
+#
+# The service runs as UID/GID 65532 and must be able to read the key file:
+#   rootless podman:  podman unshare chown 65532:65532 secrets/app.pem
+#   docker:           sudo chown 65532:65532 secrets/app.pem
+#
+# Port 8080 is the mirror itself; put a TLS-terminating reverse proxy in front
+# of it (GHM_PUBLIC_URL is its https URL). Port 9090 is the unauthenticated ops
+# port (health, readiness, Prometheus metrics); both are bound to loopback.
+name: ghmirror
+
+services:
+  ghmirror:
+    image: ghcr.io/justin13888/ghmirror:${GHMIRROR_TAG:-latest}
+    # `podman compose build` / `docker compose build` builds from this checkout
+    # instead of pulling.
+    build:
+      context: .
+      dockerfile: Containerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      GHM_APP_KEY_FILE: /run/secrets/github-app-key
+      GHM_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - data:/data
+      - ./secrets/app.pem:/run/secrets/github-app-key:ro,Z
+      # For a confidential OIDC client, set
+      # GHM_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc-client-secret in .env and
+      # uncomment:
+      # - ./secrets/oidc-client-secret:/run/secrets/oidc-client-secret:ro,Z
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Longer than the 20 seconds ghmirror gives its own shutdown.
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  data:

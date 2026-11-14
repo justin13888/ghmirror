@@ -1,0 +1,48 @@
+# Releases are cut only by merging the release pull request this workflow
+# keeps open. Merging it makes release-please tag vX.Y.Z and create the GitHub
+# release, and the `publish` job of the same run pushes the image and the
+# chart. It is a job here, not a workflow triggered by the release: events
+# created with github.token do not start other workflows.
+#
+# For the same reason CI does not run by itself on the release pull request
+# when it is opened with github.token: close and reopen it to run the checks,
+# or set the RELEASE_PLEASE_TOKEN secret (a GitHub App or user token).
+name: Release
+on:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+jobs:
+  release-please:
+    name: Release pull request
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    name: Publish
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.release-please.outputs.version }}
+      publish: true

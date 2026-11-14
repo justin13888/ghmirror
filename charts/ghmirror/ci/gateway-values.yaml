@@ -1,0 +1,17 @@
+# Exposed through the Gateway API.
+publicUrl: https://mirror.example.com
+github:
+  appId: "123456"
+  privateKey:
+    existingSecret: ghmirror-github-app
+oidc:
+  issuer: https://id.example.com
+  clientId: ghmirror
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+      sectionName: https
+  hostnames:
+    - mirror.example.com

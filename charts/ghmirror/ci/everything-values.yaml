@@ -1,0 +1,121 @@
+# Every optional value and object switched on.
+publicUrl: https://mirror.example.com
+github:
+  appId: 123456
+  privateKey:
+    existingSecret: ghmirror-github-app
+    key: app.pem
+oidc:
+  issuer: https://id.example.com
+  clientId: ghmirror
+  clientSecret:
+    existingSecret: ghmirror-oidc
+    key: secret
+include: ["acme/*", "widgets/*"]
+exclude: ["acme/secret-*"]
+skipArchived: true
+skipForks: true
+pollInterval: 5m
+workers: 8
+retention: 90d
+minFree: 20GiB
+logLevel: debug
+healthcheckPingUrl: https://hc.example.com/ping/abc
+otlp:
+  endpoint: http://otel-collector.observability:4318
+extraEnv:
+  - name: OTEL_EXPORTER_OTLP_TIMEOUT
+    value: "5000"
+image:
+  repository: registry.example.com/mirror/ghmirror
+  tag: v1.2.3
+  pullPolicy: Always
+imagePullSecrets:
+  - name: registry-credentials
+fullnameOverride: mirror
+persistence:
+  size: 200Gi
+  storageClass: fast-ssd
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 4Gi
+startupProbe:
+  periodSeconds: 10
+  failureThreshold: 60
+serviceAccount:
+  create: true
+  name: mirror
+  annotations:
+    example.com/owner: platform
+podAnnotations:
+  example.com/team: platform
+podLabels:
+  example.com/tier: backup
+nodeSelector:
+  kubernetes.io/arch: arm64
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: storage
+    effect: NoSchedule
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: In
+              values: [zone-a]
+priorityClassName: important
+service:
+  port: 80
+  annotations:
+    example.com/exposed: "true"
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+  hostnames:
+    - mirror.example.com
+  timeouts:
+    request: 2h
+    backendRequest: 2h
+ingress:
+  enabled: true
+  className: nginx
+  host: mirror.example.com
+  tls:
+    secretName: mirror-example-com-tls
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  labels:
+    release: kube-prometheus-stack
+prometheusRule:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+  alertLabels:
+    team: platform
+networkPolicy:
+  enabled: true
+  httpFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway-system
+  opsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 4318
+          protocol: TCP
