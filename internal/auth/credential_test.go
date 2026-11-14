@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,15 +172,12 @@ func TestLimiterKeysAndGlobalBucket(t *testing.T) {
 			t.Fatalf("failure %d was over the limit", i+1)
 		}
 	}
-	if blocked, retry := l.blocked("10.9.9.9"); !blocked || retry != limiterWindow {
-		t.Fatalf("global bucket full: blocked=%v retry=%v", blocked, retry)
-	}
 	if over, retry := l.record("10.9.9.9"); !over || retry != limiterWindow {
 		t.Fatalf("failure past the global limit: over=%v retry=%v", over, retry)
 	}
 	c.Advance(limiterWindow)
-	if blocked, _ := l.blocked("10.9.9.9"); blocked {
-		t.Fatal("still blocked in a new window")
+	if over, _ := l.record("10.9.9.9"); over {
+		t.Fatal("still over the limit in a new window")
 	}
 	for i := range maxTrackedAddrs + 50 {
 		l.record(fmt.Sprintf("a%d", i))
@@ -197,41 +196,65 @@ func TestLimiterKeysAndGlobalBucket(t *testing.T) {
 	}
 }
 
-// A client that keeps failing callbacks is refused before the token
-// exchange: the identity provider sees none of it.
-func TestCallbackLimiterSparesTheProvider(t *testing.T) {
+// However many sign-ins fail at the provider, from one address or many, the
+// next valid one goes through: a login-state cookie is free, so a counter
+// of such failures that refused callbacks would be a lock-out switch for
+// anyone who can reach the port.
+func TestFailedExchangesNeverRefuseAValidSignIn(t *testing.T) {
 	e := newEnv(t, testPublicURL)
-	// Failures that never reach the provider do not count: anyone could
-	// produce them, and they would lock everybody out of signing in.
-	for i := range 3 * perAddrLimit {
-		if w := e.get(CallbackPath + "?code=x&state=x"); w.Code != http.StatusBadRequest {
-			t.Fatalf("cheap failure %d = %d", i+1, w.Code)
-		}
-	}
 	e.idp.SetFaults(fakeoidc.Faults{TokenError: true})
-	for i := range perAddrLimit {
+	for i := range 500 {
 		login, idpURL := e.begin("")
 		if w := e.get(e.approve(idpURL), login); w.Code != http.StatusBadGateway {
 			t.Fatalf("failed exchange %d = %d", i+1, w.Code)
 		}
 	}
+	for i := range 50 {
+		if w := e.get(CallbackPath + "?code=x&state=x"); w.Code != http.StatusBadRequest {
+			t.Fatalf("cheap failure %d = %d", i+1, w.Code)
+		}
+	}
 	e.idp.SetFaults(fakeoidc.Faults{})
-	hits := e.idp.TokenHits()
-	if hits != perAddrLimit {
-		t.Fatalf("token endpoint hits = %d, want %d", hits, perAddrLimit)
+	if w := e.attempt("/after"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/after" {
+		t.Fatalf("a valid sign-in after 550 failed ones: %d %s", w.Code, w.Body)
+	}
+	if len(e.auth.exchangeSlots) != 0 {
+		t.Fatalf("%d exchange slots still held", len(e.auth.exchangeSlots))
+	}
+}
+
+// The provider sees at most maxConcurrentExchanges token requests at once:
+// a callback beyond that waits for a slot, and gives up without calling
+// the provider when its client goes away.
+func TestExchangeSlotsBoundTheProvider(t *testing.T) {
+	e := newEnv(t, testPublicURL)
+	for range maxConcurrentExchanges {
+		e.auth.exchangeSlots <- struct{}{}
 	}
 	login, idpURL := e.begin("")
 	cb := e.approve(idpURL)
-	w := e.get(cb, login)
-	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" || e.idp.TokenHits() != hits {
-		t.Fatalf("callback over the limit: %d, token hits %d", w.Code, e.idp.TokenHits())
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := e.serve(request{target: cb, cookies: []*http.Cookie{login}, ctx: gone})
+	if e.idp.TokenHits() != 0 || cookie(w, e.auth.cookieName(sessionCookie)) != nil {
+		t.Fatalf("a callback without a slot reached the provider: %d hits", e.idp.TokenHits())
 	}
-	if cookie(w, e.auth.cookieName(loginCookie)) != nil {
-		t.Fatal("the limited callback consumed the login state")
+
+	login, idpURL = e.begin("")
+	cb = e.approve(idpURL)
+	done := make(chan *httptest.ResponseRecorder)
+	go func() { done <- e.get(cb, login) }()
+	select {
+	case w := <-done:
+		t.Fatalf("a callback ran with every slot taken: %d", w.Code)
+	default:
 	}
-	e.clock.Advance(limiterWindow)
-	if w := e.get(cb, login); w.Code != http.StatusSeeOther || e.idp.TokenHits() != hits+1 {
-		t.Fatalf("callback in the next window = %d", w.Code)
+	<-e.auth.exchangeSlots // one exchange finishes
+	if w := <-done; w.Code != http.StatusSeeOther || e.idp.TokenHits() != 1 {
+		t.Fatalf("the waiting callback: %d, %d hits", w.Code, e.idp.TokenHits())
+	}
+	if len(e.auth.exchangeSlots) != maxConcurrentExchanges-1 {
+		t.Fatalf("slots held = %d", len(e.auth.exchangeSlots))
 	}
 }
 

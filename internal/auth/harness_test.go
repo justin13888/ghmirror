@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -105,6 +106,7 @@ type request struct {
 	header  http.Header
 	remote  string
 	basic   string // password of HTTP Basic, when non-empty
+	ctx     context.Context
 }
 
 func (e *env) serve(rq request) *httptest.ResponseRecorder {
@@ -131,6 +133,9 @@ func (e *env) serve(rq request) *httptest.ResponseRecorder {
 	}
 	if rq.basic != "" {
 		r.SetBasicAuth("anyone", rq.basic)
+	}
+	if rq.ctx != nil {
+		r = r.WithContext(rq.ctx)
 	}
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)

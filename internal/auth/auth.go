@@ -63,6 +63,10 @@ type Options struct {
 	HTTPClient *http.Client
 }
 
+// maxConcurrentExchanges is how many token exchanges with the identity
+// provider run at once; further callbacks wait their turn.
+const maxConcurrentExchanges = 4
+
 // Auth authenticates browsers and git clients.
 type Auth struct {
 	publicURL *url.URL
@@ -77,10 +81,9 @@ type Auth struct {
 	metrics   *obs.Metrics
 	client    *http.Client
 	limiter   *limiter
-	// exchanges counts sign-ins that failed after the token exchange was
-	// attempted; it alone gates the callback (see exchangeFailed).
-	exchanges *limiter
-	pages     *pages
+	// exchangeSlots bounds concurrent token exchanges with the provider.
+	exchangeSlots chan struct{}
+	pages         *pages
 
 	mu           sync.Mutex
 	provider     *oidcProvider
@@ -153,7 +156,7 @@ func New(opts Options) (*Auth, error) {
 		a.client = &http.Client{Timeout: defaultTimeout}
 	}
 	a.limiter = newLimiter(a.clock)
-	a.exchanges = newLimiter(a.clock)
+	a.exchangeSlots = make(chan struct{}, maxConcurrentExchanges)
 	if a.pages, err = loadPages(a.log); err != nil {
 		return nil, err
 	}

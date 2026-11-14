@@ -107,16 +107,6 @@ func (a *Auth) callbackFailed(w http.ResponseWriter, r *http.Request, status int
 		"You could not be signed in. Start again from the page you wanted to open.")
 }
 
-// exchangeFailed is callbackFailed for an attempt that got as far as the
-// identity provider. Only these count towards refusing further callbacks:
-// each one cost the provider a request. The failures before that point
-// (no cookie, a stale one, a wrong state) cost nothing, and counting them
-// would let anyone who can reach the port lock everybody out of signing in.
-func (a *Auth) exchangeFailed(w http.ResponseWriter, r *http.Request, status int, reason string) {
-	a.exchanges.record(clientKey(r.RemoteAddr))
-	a.callbackFailed(w, r, status, reason)
-}
-
 // idpErrorCode is the shape of an OAuth error code; anything else is not
 // logged verbatim.
 var idpErrorCode = regexp.MustCompile(`^[a-z_]{1,40}$`)
@@ -126,12 +116,6 @@ func equal(a, b string) bool {
 }
 
 func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
-	// Asked first: nothing below, least of all the token exchange, runs
-	// for a client whose exchanges keep failing.
-	if blocked, retry := a.exchanges.blocked(clientKey(r.RemoteAddr)); blocked {
-		a.tooMany(w, r, retry, true)
-		return
-	}
 	cookie := a.cookieValue(r, loginCookie)
 	a.clearCookie(w, loginCookie) // one attempt per cookie, whatever happens
 	if cookie == "" {
@@ -167,6 +151,15 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 			"The identity provider cannot be reached right now. Try again shortly.")
 		return
 	}
+	// At most a few exchanges run at once: that is what keeps this service
+	// from being used to hammer the provider. Nothing an anonymous client
+	// can do counts against other people's sign-ins; a burst only queues.
+	select {
+	case a.exchangeSlots <- struct{}{}:
+		defer func() { <-a.exchangeSlots }()
+	case <-r.Context().Done():
+		return // the browser went away while waiting
+	}
 	ctx := oidc.ClientContext(r.Context(), a.client)
 	token, err := provider.oauth.Exchange(ctx, code, oauth2.VerifierOption(login.Verifier))
 	if err != nil {
@@ -175,21 +168,21 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &refused) && refused.Response != nil && refused.Response.StatusCode < 500 {
 			status = http.StatusUnauthorized
 		}
-		a.exchangeFailed(w, r, status, "token exchange failed")
+		a.callbackFailed(w, r, status, "token exchange failed")
 		return
 	}
 	raw, _ := token.Extra("id_token").(string)
 	if raw == "" {
-		a.exchangeFailed(w, r, http.StatusUnauthorized, "no ID token in the token response")
+		a.callbackFailed(w, r, http.StatusUnauthorized, "no ID token in the token response")
 		return
 	}
 	idToken, err := provider.verifier.Verify(ctx, raw)
 	if err != nil {
-		a.exchangeFailed(w, r, http.StatusUnauthorized, "ID token does not verify")
+		a.callbackFailed(w, r, http.StatusUnauthorized, "ID token does not verify")
 		return
 	}
 	if !equal(idToken.Nonce, login.Nonce) {
-		a.exchangeFailed(w, r, http.StatusUnauthorized, "nonce mismatch")
+		a.callbackFailed(w, r, http.StatusUnauthorized, "nonce mismatch")
 		return
 	}
 	var claims struct {
@@ -198,11 +191,11 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 		Email             string `json:"email"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
-		a.exchangeFailed(w, r, http.StatusUnauthorized, "ID token claims do not parse")
+		a.callbackFailed(w, r, http.StatusUnauthorized, "ID token claims do not parse")
 		return
 	}
 	if !validSubject(idToken.Subject) {
-		a.exchangeFailed(w, r, http.StatusUnauthorized, "ID token subject is empty or too long")
+		a.callbackFailed(w, r, http.StatusUnauthorized, "ID token subject is empty or too long")
 		return
 	}
 	s := session{

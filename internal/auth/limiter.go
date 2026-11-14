@@ -37,13 +37,11 @@ const (
 //     self-inflicted outage.
 //   - Once an address, or everyone together, is over the limit, further
 //     failures get 429 with Retry-After instead of 401 or a redirect.
-//   - The OIDC callback has a limiter of its own, which counts only the
-//     sign-ins that failed after the token exchange was attempted. It is
-//     asked before the exchange, the one expensive step an anonymous client
-//     can trigger (an outbound request to the identity provider), and the
-//     callback answers 429 without making it. Keeping it apart from the
-//     failures above means a storm of stale clone credentials cannot stop
-//     people from signing in.
+//   - The limiter never gates a sign-in. An anonymous client can produce
+//     failures at will (a login-state cookie is free), so any counter that
+//     refused callbacks would let it lock everybody out. The identity
+//     provider is protected by a bound on concurrent token exchanges
+//     instead (maxConcurrentExchanges).
 //
 // The client address is the peer of the connection. X-Forwarded-For is never
 // read: anyone can send it. IPv6 clients are keyed by their /64.
@@ -105,25 +103,6 @@ func (l *limiter) record(addr string) (over bool, retry time.Duration) {
 		over, retry = true, max(retry, w.retryAfter(now))
 	}
 	return over, retry
-}
-
-// blocked reports, without counting anything, whether addr or the global
-// bucket has used up its failures for the current window.
-func (l *limiter) blocked(addr string) (bool, time.Duration) {
-	now := l.clock.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.global.roll(now)
-	if l.global.n >= globalLimit {
-		return true, l.global.retryAfter(now)
-	}
-	if w := l.addrs[addr]; w != nil {
-		w.roll(now)
-		if w.n >= perAddrLimit {
-			return true, w.retryAfter(now)
-		}
-	}
-	return false, 0
 }
 
 // prune drops the addresses whose window has ended.
