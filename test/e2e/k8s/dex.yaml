@@ -1,0 +1,70 @@
+# Dex as the OIDC provider of the cluster test: one confidential client and
+# one password user (ada@example.com / password), the same fixtures as
+# test/e2e/dex. ghmirror reaches the issuer by its Service name; the test's
+# browser reaches the same name through a port-forward (test/e2e/signin).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex
+  namespace: ghmirror
+data:
+  config.yaml: |
+    issuer: http://dex.ghmirror.svc.cluster.local:5556/dex
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    oauth2:
+      skipApprovalScreen: true
+    enablePasswordDB: true
+    staticClients:
+      - id: ghmirror
+        name: ghmirror
+        secret: e2e-k8s-client-secret
+        redirectURIs:
+          - http://127.0.0.1:18080/auth/callback
+    staticPasswords:
+      - email: ada@example.com
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        username: ada
+        userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: ghmirror
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: dex}
+  template:
+    metadata:
+      labels: {app: dex}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: dex
+          # Keep in step with dexImage in test/e2e/dex/dex_test.go.
+          image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+          args: ["dex", "serve", "/etc/dex/config.yaml"]
+          ports:
+            - {name: http, containerPort: 5556}
+          readinessProbe:
+            httpGet: {path: /dex/.well-known/openid-configuration, port: http}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: config, mountPath: /etc/dex}
+      volumes:
+        - name: config
+          configMap: {name: dex}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: ghmirror
+spec:
+  selector: {app: dex}
+  ports:
+    - {name: http, port: 5556, targetPort: http}

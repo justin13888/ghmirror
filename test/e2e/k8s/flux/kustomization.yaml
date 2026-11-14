@@ -1,0 +1,12 @@
+# What `mise run e2e:k8s` applies: flux.yaml is the OCIRepository and
+# HelmRelease copied verbatim out of README.md by scripts/e2e-k8s.sh, and the
+# two patches are everything that differs on the test cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux.yaml
+patches:
+  - path: ocirepository-patch.yaml
+    target: {kind: OCIRepository, name: ghmirror}
+  - path: helmrelease-patch.yaml
+    target: {kind: HelmRelease, name: ghmirror}

@@ -2,6 +2,8 @@ version: "2"
 
 run:
   timeout: 5m
+  # The suites behind build tags are linted like everything else.
+  build-tags: [chart, e2e, e2e_dex]
 
 linters:
   default: standard

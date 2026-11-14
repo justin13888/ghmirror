@@ -1,0 +1,51 @@
+# The image from the local registry, the fakes in place of GitHub, Dex in
+# place of the user's identity provider, and a network policy that has to
+# let exactly those through.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ghmirror
+  namespace: ghmirror
+spec:
+  interval: 1m
+  timeout: 5m
+  values:
+    publicUrl: http://127.0.0.1:18080
+    github:
+      appId: 4242
+    oidc:
+      issuer: http://dex.ghmirror.svc.cluster.local:5556/dex
+      clientId: ghmirror
+      clientSecret:
+        existingSecret: ghmirror-oidc
+    exclude: ["acme/secret-*"]
+    pollInterval: 5s
+    persistence:
+      size: 1Gi
+    image:
+      repository: __REGISTRY_NODE__/ghmirror
+      tag: e2e
+      pullPolicy: Always
+    extraEnv:
+      - name: GHM_GITHUB_API_URL
+        value: http://fakes.ghmirror.svc.cluster.local:8080
+      - name: GHM_GITHUB_URL
+        value: http://fakes.ghmirror.svc.cluster.local:8081
+    networkPolicy:
+      enabled: true
+      opsFrom:
+        - podSelector:
+            matchLabels:
+              e2e.ghmirror/scraper: "true"
+      extraEgress:
+        - to:
+            - podSelector:
+                matchLabels: {app: fakes}
+          ports:
+            - {port: 8080, protocol: TCP}
+            - {port: 8081, protocol: TCP}
+        - to:
+            - podSelector:
+                matchLabels: {app: dex}
+          ports:
+            - {port: 5556, protocol: TCP}

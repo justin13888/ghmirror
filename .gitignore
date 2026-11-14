@@ -34,6 +34,8 @@ go.work.sum
 
 # === Project ===
 /bin/
+/dist/
+/e2e-k8s-logs/
 coverage.out
 mise.local.toml
 .mise.local.toml

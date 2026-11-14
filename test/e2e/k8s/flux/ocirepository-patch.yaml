@@ -1,0 +1,14 @@
+# The chart comes from the cluster's local registry, over plain http, at the
+# exact version the test pushed.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: ghmirror
+  namespace: ghmirror
+spec:
+  interval: 1m
+  url: oci://__REGISTRY_POD__/charts/ghmirror
+  insecure: true
+  ref:
+    semver: null
+    tag: __CHART_VERSION__
