@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: |
             ~/go/pkg/mod
@@ -25,7 +25,7 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
           restore-keys: go-${{ runner.os }}-
       # The Kubernetes and CRD schemas chart:validate downloads.
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: .cache/kubeconform
           key: kubeconform-${{ hashFiles('scripts/chart.sh') }}
@@ -56,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: |
             ~/go/pkg/mod
@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: |
             ~/go/pkg/mod
