@@ -177,3 +177,8 @@ Records worth knowing:
   still running: keeping the writer lock`, `ghmirror stopped with errors`
   (error): why the process exited non-zero.
 - `trace flush failed` (warn): the collector did not take the last spans.
+- `opentelemetry error` (warn): the tracing SDK could not export (the
+  collector is unreachable or refuses). At most one record a minute;
+  `suppressed` counts the ones dropped since the last. Mirroring and serving
+  are unaffected. Anything a library prints through Go's `log` package
+  arrives the same way, as `library log output`.
