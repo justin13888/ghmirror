@@ -204,3 +204,43 @@ func TestResolve(t *testing.T) {
 		}
 	}
 }
+
+// The current holder of a name wins over a repository that merely used to
+// have it, whatever their IDs and whenever each was last seen; and a rename
+// really does give the old name up.
+func TestResolvePrefersTheCurrentHolder(t *testing.T) {
+	s, _ := open(t)
+	upsert := func(id int64, name string, at time.Time) {
+		t.Helper()
+		if _, _, err := s.UpsertRepo(ctx, Discovered{ID: id, InstallationID: 1, FullName: name}, StatusPending, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Repository 9 had the name most recently and has the higher ID: every
+	// tie-break other than "current" favours it.
+	upsert(2, "acme/placeholder", t0)
+	upsert(9, "acme/app", t0.Add(2*time.Hour))
+	upsert(9, "acme/app-renamed", t0.Add(3*time.Hour))
+	if r, err := s.Resolve(ctx, "acme/app"); err != nil || r.ID != 9 {
+		t.Fatalf("old name while nobody else holds it = %+v, %v", r, err)
+	}
+	upsert(2, "acme/app", t0.Add(time.Hour)) // an older observation, a lower ID
+
+	if r, err := s.Resolve(ctx, "acme/app"); err != nil || r.ID != 2 {
+		t.Fatalf("Resolve(acme/app) = repository %d, %v; want 2, the current holder", r.ID, err)
+	}
+	if r, err := s.Resolve(ctx, "acme/app~9"); err != nil || r.ID != 9 {
+		t.Fatalf("the former holder is unreachable through ~id: %+v, %v", r, err)
+	}
+	if r, err := s.Resolve(ctx, "acme/app-renamed"); err != nil || r.ID != 9 {
+		t.Fatalf("new name = %+v, %v", r, err)
+	}
+	// The bookkeeping behind it: exactly one current name per repository.
+	var current int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM repo_names WHERE repo_id = 9 AND current = 1`).Scan(&current); err != nil || current != 1 {
+		t.Fatalf("repository 9 has %d current names, %v", current, err)
+	}
+	if got, err := s.Names(ctx, 9); err != nil || strings.Join(got, " ") != "acme/app-renamed acme/app" {
+		t.Fatalf("names of 9 = %v, %v", got, err)
+	}
+}
