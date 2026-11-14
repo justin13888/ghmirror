@@ -186,7 +186,8 @@ func parseAddr(v string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%q is not a listen address (host:port or :port)", v)
 	}
-	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+	// Port 0 asks the OS for a free port; the chosen address is logged.
+	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
 		return "", fmt.Errorf("%q has an invalid port", v)
 	}
 	return v, nil
@@ -194,4 +195,12 @@ func parseAddr(v string) (string, error) {
 
 func parseLevel(v string) (slog.Level, error) {
 	return obs.ParseLevel(v)
+}
+
+// ParseURL validates a base URL the way the URL settings are validated (an
+// absolute http(s) URL without credentials, query or fragment) and returns
+// it without a trailing slash. Command-line flags that override a URL
+// setting use it.
+func ParseURL(v string) (string, error) {
+	return parseURL(strings.TrimSpace(v))
 }
