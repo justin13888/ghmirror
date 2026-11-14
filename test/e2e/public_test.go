@@ -21,6 +21,7 @@ import (
 	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
 	"github.com/justin13888/ghmirror/internal/testing/fakeoidc"
 	"github.com/justin13888/ghmirror/internal/testing/fakeupstream"
+	"github.com/justin13888/ghmirror/test/e2e/relay"
 )
 
 // git runs a git client the way a user's would, without their
@@ -88,7 +89,7 @@ func TestSignInCloneAndRecoverThroughTheBinary(t *testing.T) {
 
 	// Readers come in through a relay: its address is known now, the
 	// binary's only once the kernel has given it a port.
-	door := newRelay(t)
+	door := relay.New(t)
 	addr := door.Addr()
 	base := "http://" + addr
 	p := serve(t, t.TempDir(),

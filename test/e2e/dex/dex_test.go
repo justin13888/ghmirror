@@ -8,6 +8,7 @@ package dex
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,11 +17,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
+	"github.com/justin13888/ghmirror/test/e2e/relay"
 	"github.com/justin13888/ghmirror/test/e2e/signin"
 )
 
@@ -40,10 +44,15 @@ func TestDexSignIn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
 
-	dexPort, publicPort, opsPort := freePort(t), freePort(t), freePort(t)
-	issuer := fmt.Sprintf("http://127.0.0.1:%d/dex", dexPort)
-	public := fmt.Sprintf("http://127.0.0.1:%d", publicPort)
-	startDex(ctx, t, engine, dexPort, issuer, public)
+	// Both URLs are named before what answers there exists: the issuer is
+	// written into Dex's configuration, the public URL is its redirect
+	// target. Each is a relay this test holds; Dex gets its host port from
+	// the container engine and ghmirror its ports from the kernel.
+	idpDoor, door := relay.New(t), relay.New(t)
+	issuer := "http://" + idpDoor.Addr() + "/dex"
+	public := "http://" + door.Addr()
+	idpDoor.To(startDex(ctx, t, engine, issuer, public))
+	waitOK(ctx, t, issuer+"/.well-known/openid-configuration")
 
 	gh := fakegithub.New(t, clock.System{})
 	dir := t.TempDir()
@@ -55,7 +64,7 @@ func TestDexSignIn(t *testing.T) {
 	if out, err := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../../cmd/ghmirror").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	var logs bytes.Buffer
+	logs := &records{}
 	serve := exec.Command(bin, "serve")
 	serve.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
@@ -64,13 +73,13 @@ func TestDexSignIn(t *testing.T) {
 		"GHM_APP_KEY_FILE=" + gh.KeyFile(false),
 		"GHM_GITHUB_API_URL=" + gh.URL,
 		"GHM_PUBLIC_URL=" + public,
-		"GHM_HTTP_ADDR=127.0.0.1:" + strconv.Itoa(publicPort),
-		"GHM_OPS_ADDR=127.0.0.1:" + strconv.Itoa(opsPort),
+		"GHM_HTTP_ADDR=127.0.0.1:0",
+		"GHM_OPS_ADDR=127.0.0.1:0",
 		"GHM_OIDC_ISSUER=" + issuer,
 		"GHM_OIDC_CLIENT_ID=" + clientID,
 		"GHM_OIDC_CLIENT_SECRET_FILE=" + secretFile,
 	}
-	serve.Stderr = &logs
+	serve.Stderr = logs
 	if err := os.Mkdir(filepath.Join(dir, "data"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +93,10 @@ func TestDexSignIn(t *testing.T) {
 			t.Logf("ghmirror logs:\n%s", logs.String())
 		}
 	})
-	waitOK(ctx, t, fmt.Sprintf("http://127.0.0.1:%d/readyz", opsPort))
+	// The addresses the kernel gave it are in its own log.
+	opsAddr := logs.addr(ctx, t, "ops server listening")
+	door.To(logs.addr(ctx, t, "http server listening"))
+	waitOK(ctx, t, "http://"+opsAddr+"/readyz")
 
 	if err := signin.Anonymous(ctx, public); err != nil {
 		t.Fatal(err)
@@ -161,20 +173,50 @@ func containerEngine(t *testing.T) string {
 	return ""
 }
 
-// freePort returns a TCP port that was free a moment ago.
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+// records collects the JSON log lines ghmirror writes to stderr.
+type records struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
-// startDex runs Dex with one confidential client and one password user and
-// waits for its discovery document.
-func startDex(ctx context.Context, t *testing.T, engine string, port int, issuer, public string) {
+func (r *records) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.Write(p)
+}
+
+func (r *records) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.String()
+}
+
+// addr waits for the log record with the message and returns its "addr":
+// the address a listener was bound to.
+func (r *records) addr(ctx context.Context, t *testing.T, msg string) string {
+	t.Helper()
+	for {
+		for line := range strings.SplitSeq(r.String(), "\n") {
+			var rec struct {
+				Msg  string `json:"msg"`
+				Addr string `json:"addr"`
+			}
+			if json.Unmarshal([]byte(line), &rec) == nil && rec.Msg == msg && rec.Addr != "" {
+				return rec.Addr
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no log record %q in time:\n%s", msg, r.String())
+		case <-time.After(50 * time.Millisecond): // polling another process
+		}
+	}
+}
+
+// startDex runs Dex with one confidential client and one password user,
+// published on a host port the container engine picks, and returns that
+// address.
+func startDex(ctx context.Context, t *testing.T, engine, issuer, public string) string {
 	t.Helper()
 	config := fmt.Sprintf(`issuer: %s
 storage:
@@ -204,11 +246,11 @@ staticPasswords:
 	if err := os.WriteFile(file, []byte(config), 0o644); err != nil { //nolint:gosec // G306: fixtures only
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("ghmirror-dex-%d", port)
+	name := fmt.Sprintf("ghmirror-dex-%d-%d", os.Getpid(), time.Now().UnixNano())
 	// Root inside the container: with rootless podman that is the invoking
 	// user, who can always read the bind-mounted fixture.
 	out, err := exec.CommandContext(ctx, engine, "run", "--detach", "--rm", "--name", name, "--user", "0:0",
-		"--publish", fmt.Sprintf("127.0.0.1:%d:5556", port),
+		"--publish", "127.0.0.1::5556", // any free host port
 		"--volume", file+":/etc/dex/config.yaml:ro,Z",
 		dexImage(t), "dex", "serve", "/etc/dex/config.yaml").CombinedOutput()
 	if err != nil {
@@ -221,7 +263,16 @@ staticPasswords:
 		}
 		_ = exec.Command(engine, "rm", "--force", name).Run()
 	})
-	waitOK(ctx, t, issuer+"/.well-known/openid-configuration")
+	// "127.0.0.1:43211"; docker may add a line per address family.
+	out, err = exec.CommandContext(ctx, engine, "port", name, "5556/tcp").Output()
+	if err != nil {
+		t.Fatalf("%s port %s: %v", engine, name, err)
+	}
+	addr, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		t.Fatalf("%s port %s answered %q: %v", engine, name, out, err)
+	}
+	return addr
 }
 
 // waitOK polls another process's URL until it answers 200.
