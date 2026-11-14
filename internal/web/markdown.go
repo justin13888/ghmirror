@@ -102,7 +102,9 @@ func (h *Handler) markdown(ctx context.Context, key string, src []byte, links md
 	if html, ok := h.renders.cached(key); ok {
 		return html, true
 	}
-	html, ok := h.renders.run(ctx, renderMarkdownKind, func() template.HTML { return renderMarkdown(src, links) })
+	html, ok := h.renders.run(ctx, renderMarkdownKind, func(<-chan struct{}) template.HTML {
+		return renderMarkdown(src, links) // goldmark cannot be stopped part-way
+	})
 	if ok {
 		h.renders.store(key, html)
 	}

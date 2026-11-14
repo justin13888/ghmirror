@@ -90,10 +90,15 @@ type Options struct {
 	// read-only replica): the page then shows the state DB's counts only.
 	Status StatusSource
 	// Viewer returns the signed-in user of a request, if any.
-	Viewer  func(*http.Request) (Viewer, bool)
-	Clock   clock.Clock
-	Logger  *slog.Logger
-	Metrics *obs.Metrics
+	Viewer func(*http.Request) (Viewer, bool)
+	// RenderBudget is how long a page waits for a README to be rendered
+	// or a file to be highlighted before it shows the content plain. Zero
+	// is the default of 2 seconds; negative waits as long as the request
+	// lasts.
+	RenderBudget time.Duration
+	Clock        clock.Clock
+	Logger       *slog.Logger
+	Metrics      *obs.Metrics
 }
 
 // Handler serves the HTML routes.
@@ -114,6 +119,9 @@ type Handler struct {
 	downloads chan struct{}
 	pageWait  time.Duration
 	renders   *renderPool
+	// highlight tokenises and prints one file until told to stop; format,
+	// except in a test that needs a highlighter slower than its budget.
+	highlight highlighter
 	metrics   *obs.Metrics
 }
 
@@ -132,12 +140,16 @@ func New(opts Options) (*Handler, error) {
 		clock: opts.Clock, log: opts.Logger, pages: pages,
 		bundles:   make(chan struct{}, maxConcurrentBundles),
 		pageSlots: make(chan struct{}, maxConcurrentPages), downloads: make(chan struct{}, maxConcurrentDownloads),
-		pageWait: pageSlotWait, metrics: opts.Metrics,
+		pageWait: pageSlotWait, highlight: format, metrics: opts.Metrics,
 	}
 	if h.metrics == nil {
 		h.metrics = obs.NewMetrics()
 	}
-	h.renders = newRenderPool(func(kind string) { h.metrics.RenderFallbacks.WithLabelValues(kind).Inc() })
+	budget := opts.RenderBudget
+	if budget == 0 {
+		budget = defaultRenderBudget
+	}
+	h.renders = newRenderPool(budget, func(kind string) { h.metrics.RenderFallbacks.WithLabelValues(kind).Inc() })
 	if h.clock == nil {
 		h.clock = clock.System{}
 	}

@@ -69,6 +69,9 @@ type logs struct {
 	mu      sync.Mutex
 	lines   []string
 	changed chan struct{}
+	// ended is closed when the child has closed stderr: it has exited, and
+	// no further record will come.
+	ended chan struct{}
 }
 
 func (l *logs) collect(r io.Reader) {
@@ -82,6 +85,7 @@ func (l *logs) collect(r io.Reader) {
 		default:
 		}
 	}
+	close(l.ended)
 }
 
 func (l *logs) String() string {
@@ -112,6 +116,13 @@ func (l *logs) waitFor(t *testing.T, msg string) map[string]any {
 		}
 		select {
 		case <-l.changed:
+		case <-l.ended:
+			// Every line is in by now. A child that died is reported at
+			// once, with what it said, not after the deadline.
+			if rec := l.record(msg); rec != nil {
+				return rec
+			}
+			t.Fatalf("the process exited without the log record %q:\n%s", msg, l.String())
 		case <-timeout:
 			t.Fatalf("no log record %q within %s:\n%s", msg, deadline, l.String())
 		}
@@ -125,8 +136,10 @@ type served struct {
 	stdout *bytes.Buffer
 	// exited receives the result of Wait.
 	exited chan error
-	// addr is the bound address of the ops port.
-	addr string
+	// addr is the bound address of the ops port, public that of the
+	// public one.
+	addr   string
+	public string
 }
 
 // serve starts the real binary on a data directory with ephemeral ports and
@@ -157,7 +170,7 @@ func serve(t *testing.T, data string, extra ...string) *served {
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	p.logs = &logs{changed: make(chan struct{}, 1)}
+	p.logs = &logs{changed: make(chan struct{}, 1), ended: make(chan struct{})}
 	go func() {
 		p.logs.collect(stderr) // until the child closes stderr by exiting
 		p.exited <- p.cmd.Wait()
@@ -169,6 +182,9 @@ func serve(t *testing.T, data string, extra ...string) *served {
 		t.Fatalf("the listening record has no addr:\n%s", p.logs.String())
 	}
 	p.logs.waitFor(t, "all services started")
+	if rec := p.logs.record("http server listening"); rec != nil {
+		p.public, _ = rec["addr"].(string)
+	}
 	return p
 }
 

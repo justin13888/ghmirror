@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/justin13888/ghmirror/internal/testing/fixture"
@@ -27,10 +29,12 @@ var hostileReadmes = map[string]string{
 	"quotes, wrapped": strings.Repeat(strings.Repeat(">", 40)+" x\n", 1000),
 }
 
-// A README built to stall the parser is shown as text, within the render
-// budget, and is counted.
-func TestHostileReadmeFallsBackInTime(t *testing.T) {
-	e := newEnv(t, Options{Metrics: nil})
+// A README built to stall the parser is refused before the parser sees it,
+// shown as text, and counted. The handler has no render budget and every
+// slot is free, so the only fallback left is the screen: a document that
+// got past it would be parsed to the end and arrive as markdown.
+func TestHostileReadmeNeverReachesTheParser(t *testing.T) {
+	e := newEnv(t, Options{RenderBudget: -1})
 	branch := 0
 	for name, src := range hostileReadmes {
 		branch++
@@ -38,11 +42,7 @@ func TestHostileReadmeFallsBackInTime(t *testing.T) {
 		fixture.CommitFiles(e.up, rev, name, map[string]string{"README.md": src + "\n<script>alert(1)</script>\n"})
 		e.Sync(1, e.up)
 		before := testutil.ToFloat64(e.h.metrics.RenderFallbacks.WithLabelValues(renderMarkdownKind))
-		start := time.Now()
 		w := e.get("/Acme/Widget/-/tree/" + rev)
-		if elapsed := time.Since(start); elapsed > renderBudget {
-			t.Errorf("%s: the page took %v, budget %v", name, elapsed, renderBudget)
-		}
 		wantPage(t, name, w, http.StatusOK, `<pre class="plain">`, "&lt;script&gt;alert(1)&lt;/script&gt;")
 		if strings.Contains(w.Body.String(), `class="markdown"`) {
 			t.Errorf("%s: rendered as markdown", name)
@@ -79,48 +79,67 @@ func TestMarkdownHostile(t *testing.T) {
 
 // The pool is what bounds a render the screen did not catch: the request
 // stops waiting at the budget, and the job keeps its slot until it really
-// ends, so at most maxConcurrentRenders of them burn CPU at any time.
+// ends, so at most maxConcurrentRenders of them burn CPU at any time. The
+// jobs here block until released, so the budget always runs out first,
+// whatever the machine is doing.
 func TestRenderPoolBoundsLatencyAndConcurrency(t *testing.T) {
 	fallbacks := 0
-	p := newRenderPool(func(string) { fallbacks++ })
-	p.budget = 20 * time.Millisecond
+	p := newRenderPool(time.Millisecond, func(string) { fallbacks++ })
 	block := make(chan struct{})
-	slow := func() template.HTML { <-block; return "late" }
+	told := make(chan (<-chan struct{}), maxConcurrentRenders)
+	slow := func(abandoned <-chan struct{}) template.HTML { told <- abandoned; <-block; return "late" }
 
 	for i := range maxConcurrentRenders {
-		start := time.Now()
+		// Returning at all is the bound on latency: the job is still blocked.
 		if out, ok := p.run(context.Background(), renderMarkdownKind, slow); ok || out != "" {
 			t.Fatalf("slow render %d returned %q", i, out)
 		}
-		if elapsed := time.Since(start); elapsed > 5*time.Second {
-			t.Fatalf("the caller waited %v for a render over budget", elapsed)
-		}
+		<-(<-told) // and it was told that nobody waits for it
 	}
 	if len(p.slots) != maxConcurrentRenders || fallbacks != maxConcurrentRenders {
 		t.Fatalf("slots held %d, fallbacks %d", len(p.slots), fallbacks)
 	}
 	// Every slot is burning: the next render is not even started.
 	ran := false
-	if _, ok := p.run(context.Background(), renderMarkdownKind, func() template.HTML { ran = true; return "x" }); ok || ran {
+	if _, ok := p.run(context.Background(), renderMarkdownKind, func(<-chan struct{}) template.HTML { ran = true; return "x" }); ok || ran {
 		t.Fatal("a render ran beyond the concurrency bound")
 	}
 	close(block)
-	for len(p.slots) > 0 { // the overrunning jobs end and free their slots
+	for range maxConcurrentRenders { // the overrunning jobs end and free their slots
 		p.slots <- struct{}{}
+	}
+	for range maxConcurrentRenders {
 		<-p.slots
 	}
-	p.budget = time.Minute
-	if out, ok := p.run(context.Background(), renderMarkdownKind, func() template.HTML { return "ok" }); !ok || out != "ok" {
-		t.Fatalf("render with free slots: %q %v", out, ok)
+
+	// Without a budget a render is waited for, and is not told to stop.
+	patient := newRenderPool(-1, func(kind string) { t.Errorf("fallback of %s without a budget", kind) })
+	out, ok := patient.run(context.Background(), renderMarkdownKind, func(abandoned <-chan struct{}) template.HTML {
+		select {
+		case <-abandoned:
+			return "abandoned"
+		default:
+			return "ok"
+		}
+	})
+	if !ok || out != "ok" {
+		t.Fatalf("render without a budget: %q %v", out, ok)
 	}
-	// A request that ends stops waiting too.
+
+	// A request that ends stops waiting too, budget or none.
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	block2 := make(chan struct{})
-	defer close(block2)
-	if _, ok := p.run(gone, renderHighlightKind, func() template.HTML { <-block2; return "" }); ok {
-		t.Fatal("a render outlived its request")
+	ended := 0
+	leaving := newRenderPool(-1, func(string) { ended++ })
+	stopped := make(chan struct{})
+	if _, ok := leaving.run(gone, renderHighlightKind, func(abandoned <-chan struct{}) template.HTML {
+		<-abandoned
+		close(stopped)
+		return ""
+	}); ok || ended != 1 {
+		t.Fatalf("a render outlived its request (ok %v, fallbacks %d)", ok, ended)
 	}
+	<-stopped
 }
 
 func TestRenderCache(t *testing.T) {
@@ -139,7 +158,7 @@ func TestRenderCache(t *testing.T) {
 	// shown as text. Links differ by location, so the key includes it.
 	wantPage(t, "uncached", e.get("/Acme/Widget/-/tree/"+e.tip), http.StatusOK, `<pre class="plain"># Widget`)
 
-	p := newRenderPool(func(string) {})
+	p := newRenderPool(-1, func(string) {})
 	big := template.HTML(strings.Repeat("x", renderCacheBytes/16))
 	for i := range renderCacheEntries + 40 {
 		p.store(fmt.Sprint(i), "small")
@@ -200,7 +219,19 @@ func TestBlobPageDoesNotAmplify(t *testing.T) {
 // Highlighting runs in the render pool: with no slot, or past the budget,
 // the file is printed plain with numbers and the fallback is counted.
 func TestHighlightFallsBack(t *testing.T) {
-	e := newEnv(t, Options{})
+	e := newEnv(t, Options{RenderBudget: time.Millisecond})
+	// A highlighter that does not start until its page has given up on it:
+	// the budget runs out every time, not only on a slow machine.
+	released := make(chan struct{}, 1)
+	e.h.highlight = func(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool) {
+		<-stop
+		out, ok := format(lexer, source, stop)
+		if ok || out != "" {
+			t.Errorf("a stopped highlighter still printed %d bytes", len(out))
+		}
+		released <- struct{}{}
+		return out, ok
+	}
 	for range maxConcurrentRenders {
 		e.h.renders.slots <- struct{}{}
 	}
@@ -216,12 +247,48 @@ func TestHighlightFallsBack(t *testing.T) {
 		<-e.h.renders.slots
 	}
 	// A lexer out of time yields nothing, and the page prints plain.
-	saved := highlightBudget
-	highlightBudget = -time.Second
-	defer func() { highlightBudget = saved }()
 	w = e.get("/Acme/Widget/-/blob/main/src/main.go")
-	if strings.Contains(w.Body.String(), `class="kn"`) || !strings.Contains(w.Body.String(), "package main") {
+	wantPage(t, "over budget", w, http.StatusOK, "package main", `id="L1"`)
+	if strings.Contains(w.Body.String(), `class="kn"`) {
 		t.Error("a lexer past its budget was not replaced by plain text")
+	}
+	if n := testutil.ToFloat64(e.h.metrics.RenderFallbacks.WithLabelValues(renderHighlightKind)); n != 2 {
+		t.Errorf("highlight fallbacks = %v after the budget ran out", n)
+	}
+	<-released
+}
+
+// The budget is the handler's own, fixed when it is built: the 2 seconds
+// docs/spec/07-http.md promises unless the options say otherwise.
+func TestRenderBudgetIsPerHandler(t *testing.T) {
+	e := newEnv(t, Options{})
+	for opt, want := range map[time.Duration]time.Duration{0: 2 * time.Second, -1: -1, time.Minute: time.Minute} {
+		h, err := New(Options{PublicURL: testPublicURL, State: e.State, Mirror: e.Mirror, RenderBudget: opt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.renders.budget != want {
+			t.Errorf("RenderBudget %v: the pool waits %v, want %v", opt, h.renders.budget, want)
+		}
+	}
+}
+
+// With time to spare the same file is highlighted, and a highlighter that
+// is not stopped prints every token.
+func TestHighlightWithinBudget(t *testing.T) {
+	e := newEnv(t, Options{})
+	w := e.get("/Acme/Widget/-/blob/main/src/main.go")
+	wantPage(t, "highlighted", w, http.StatusOK, `class="kn"`, `id="L1"`)
+	if n := testutil.ToFloat64(e.h.metrics.RenderFallbacks.WithLabelValues(renderHighlightKind)); n != 0 {
+		t.Errorf("highlight fallbacks = %v", n)
+	}
+	never := make(chan struct{})
+	if out, ok := format(lexers.Get("go"), "package main\n", never); !ok || !strings.Contains(string(out), `class="kn"`) {
+		t.Errorf("format with an open stop channel: %v %q", ok, out)
+	}
+	close(never)
+	if out, ok := format(lexers.Get("go"), "package main\n", never); ok || out != "" {
+		t.Errorf("format after stop: %v %q", ok, out)
 	}
 }
 
