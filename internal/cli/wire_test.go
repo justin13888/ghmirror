@@ -11,14 +11,16 @@ import (
 
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
+	"github.com/justin13888/ghmirror/internal/testing/fakeoidc"
 )
 
-// checkEnviron is serveEnviron with a GitHub that answers: a fake API
-// without installations, and the App key it accepts.
+// checkEnviron is serveEnviron with a GitHub and an identity provider that
+// answer: a fake API without installations, the App key it accepts, and a
+// fake OIDC issuer.
 func checkEnviron(t *testing.T, dataDir string, extra ...string) []string {
 	t.Helper()
 	gh := fakegithub.New(t, clock.System{})
-	return githubEnviron(gh, dataDir, extra...)
+	return githubEnviron(gh, dataDir, append([]string{"GHM_OIDC_ISSUER=" + fakeoidc.New(t).URL}, extra...)...)
 }
 
 func githubEnviron(gh *fakegithub.Server, dataDir string, extra ...string) []string {
@@ -43,7 +45,7 @@ func TestCheckAppListsWhatWouldBeMirrored(t *testing.T) {
 	gh.AddRepo(1, fakegithub.Repo{ID: 13, FullName: "acme/forked", Fork: true})
 	gh.AddRepo(2, fakegithub.Repo{ID: 20, FullName: "other/tool"})
 	gh.AddRepo(3, fakegithub.Repo{ID: 30, FullName: "asleep/hidden"})
-	environ := githubEnviron(gh, t.TempDir(), "GHM_INCLUDE=acme/*", "GHM_EXCLUDE=acme/secret-*",
+	environ := githubEnviron(gh, t.TempDir(), "GHM_OIDC_ISSUER="+fakeoidc.New(t).URL, "GHM_INCLUDE=acme/*", "GHM_EXCLUDE=acme/secret-*",
 		"GHM_SKIP_ARCHIVED=true", "GHM_SKIP_FORKS=true")
 
 	code, out, errOut := runMain(t, environ, "check")

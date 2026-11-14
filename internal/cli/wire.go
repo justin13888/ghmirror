@@ -56,9 +56,9 @@ const SchedulerService = "scheduler"
 func wireServe(_ context.Context, c *Components) error {
 	if !c.Writer() {
 		// Only the writer talks to GitHub; a read-only process needs
-		// neither the App key nor the API.
+		// neither the App key nor the API. It still serves.
 		c.AddWriter(Service{Name: SchedulerService})
-		return nil
+		return wirePublic(c, nil)
 	}
 	cfg := c.Config
 	gh, err := newGitHub(cfg, c.Clock, c.Logger, c.Metrics, c.Tracing.Tracer())
@@ -87,7 +87,8 @@ func wireServe(_ context.Context, c *Components) error {
 		return err
 	}
 	c.AddWriter(Service{Name: SchedulerService, Run: s.Run})
-	return nil
+	// Last, so it is the first to stop accepting at shutdown.
+	return wirePublic(c, s)
 }
 
 // newGitHub builds the App client from the configuration.
@@ -104,15 +105,11 @@ func newGitHub(cfg *config.Config, clk clock.Clock, log *slog.Logger, m *obs.Met
 
 // wireChecks returns the checks of `check` that need those packages, in
 // report order; they run after the built-in ones and see the CheckContext
-// those filled in. Until one exists the report says so instead of passing
-// silently.
+// those filled in.
 func wireChecks() []Check {
-	pending := func(context.Context, *CheckContext) (string, error) {
-		return "", Skip("not part of this build")
-	}
 	return []Check{
 		{Name: CheckApp, Run: checkApp},
-		{Name: CheckOIDC, Run: pending},
+		{Name: CheckOIDC, Run: checkOIDC},
 	}
 }
 

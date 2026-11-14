@@ -219,6 +219,34 @@ func (a *Auth) discover(ctx context.Context, force bool) (*oidcProvider, error) 
 	return a.provider, nil
 }
 
+// Discovery is what an issuer's OpenID Connect configuration says about
+// the endpoints a sign-in uses.
+type Discovery struct {
+	AuthorizationEndpoint string
+	TokenEndpoint         string
+}
+
+// DiscoverIssuer fetches and validates the OpenID Connect configuration of
+// an issuer, without needing an Auth: what `ghmirror check` runs. client is
+// the HTTP client to use; one with a timeout when nil.
+func DiscoverIssuer(ctx context.Context, issuer string, client *http.Client) (Discovery, error) {
+	if _, err := parseBaseURL("the OIDC issuer", issuer); err != nil {
+		return Discovery{}, err
+	}
+	if client == nil {
+		client = &http.Client{Timeout: defaultTimeout}
+	}
+	p, err := oidc.NewProvider(oidc.ClientContext(ctx, client), issuer)
+	if err != nil {
+		return Discovery{}, fmt.Errorf("auth: OIDC discovery at %s: %w", issuer, err)
+	}
+	endpoint := p.Endpoint()
+	if endpoint.AuthURL == "" || endpoint.TokenURL == "" {
+		return Discovery{}, fmt.Errorf("auth: OIDC discovery at %s: the configuration names no authorization or token endpoint", issuer)
+	}
+	return Discovery{AuthorizationEndpoint: endpoint.AuthURL, TokenEndpoint: endpoint.TokenURL}, nil
+}
+
 // Identity is who a request was authenticated as.
 type Identity struct {
 	// Subject is the issuer's stable identifier of the user.
