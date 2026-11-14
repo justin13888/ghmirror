@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,18 +78,74 @@ func flip(token string) string {
 	return token[:i] + string(c) + token[i+1:]
 }
 
+// The whole of what may answer without a session or a clone credential:
+// the three sign-in routes and the stylesheet, which serve nothing mirrored,
+// and the fixed refusal of git services other than upload-pack. Making a
+// route public is a security decision; it has to be made here as well as in
+// Routes, or TestAcceptance_AuthRequired fails.
+var (
+	withoutAuthentication = map[string]Access{
+		"/auth/login":             AccessPublic,
+		"/auth/callback":          AccessPublic,
+		"/auth/logout":            AccessPublic,
+		"/static/style.css":       AccessPublic,
+		"/{repo}.git/{forbidden}": AccessRefused,
+	}
+	withCredential = []string{"/{repo}.git/info/refs", "/{repo}.git/git-upload-pack"}
+)
+
+// pinnedRoutes checks the route table against the lists above and returns
+// example requests by what they must need according to those lists, not to
+// the table: session routes that serve a page, session routes of the
+// catch-all, credential routes, and the ones open to anyone.
+func pinnedRoutes(t *testing.T, e *env) (served, other, git, open []example) {
+	t.Helper()
+	all := examples(e)
+	seen := map[string]bool{}
+	for _, info := range Routes() {
+		seen[info.Template] = true
+		if len(all[info.Template]) == 0 {
+			t.Fatalf("route %q has no example request: add one to examples()", info.Template)
+		}
+		want, isOpen := withoutAuthentication[info.Template]
+		switch {
+		case isOpen:
+			open = append(open, all[info.Template]...)
+		case slices.Contains(withCredential, info.Template):
+			want = AccessCredential
+			git = append(git, all[info.Template]...)
+		case info.Template == "other":
+			want = AccessSession
+			other = append(other, all[info.Template]...)
+		default:
+			want = AccessSession
+			served = append(served, all[info.Template]...)
+		}
+		if info.Access != want {
+			t.Errorf("the route table serves %q with access %d, the acceptance criterion allows %d: nothing may be readable without a session or a credential",
+				info.Template, info.Access, want)
+		}
+	}
+	for template := range withoutAuthentication {
+		if !seen[template] {
+			t.Errorf("%q is listed as open but is not in the route table", template)
+		}
+	}
+	return served, other, git, open
+}
+
 // Without a session or a clone credential nothing is readable: not a page,
 // not a file, not a ref. Expired, tampered and cross-purpose tokens are no
 // better than none.
 func TestAcceptance_AuthRequired(t *testing.T) {
 	e := newEnv(t)
-	// From the route table: every route behind a session (pages is those
-	// that serve a page, routes adds everything that falls to the
-	// catch-all), and every route behind a credential.
-	served, other := routesWith(t, e, AccessSession)
+	// Not from the route table's own word: which routes need what is
+	// pinned here, and every other one is treated as needing a session
+	// whatever the table says (pages is those that serve a page, routes
+	// adds everything that falls to the catch-all).
+	served, other, gitRoutes, open := pinnedRoutes(t, e)
 	pages := targets(served)
 	routes := append(targets(served), targets(other)...)
-	gitRoutes, _ := routesWith(t, e, AccessCredential)
 
 	t.Run("anonymous", func(t *testing.T) {
 		for _, target := range routes {
@@ -98,6 +155,10 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 		}
 		for _, r := range gitRoutes {
 			refusedGit(t, r.target, e.raw(r.method, r.target, nil), false)
+		}
+		// What does answer without authentication says nothing mirrored.
+		for _, r := range open {
+			leaks(t, r.method+" "+r.target, e.raw(r.method, r.target, nil))
 		}
 		// A real client gets nowhere either, with no password or a wrong one.
 		for _, url := range []string{e.cloneURL("Acme/Widget.git", ""), e.cloneURL("Acme/Widget.git", "ghm_guess.guess")} {
