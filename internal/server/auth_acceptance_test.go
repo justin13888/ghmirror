@@ -82,11 +82,11 @@ func flip(token string) string {
 // better than none.
 func TestAcceptance_AuthRequired(t *testing.T) {
 	e := newEnv(t)
-	// From the route table: every route behind a session (real is those
+	// From the route table: every route behind a session (pages is those
 	// that serve a page, routes adds everything that falls to the
 	// catch-all), and every route behind a credential.
 	served, other := routesWith(t, e, AccessSession)
-	real := targets(served)
+	pages := targets(served)
 	routes := append(targets(served), targets(other)...)
 	gitRoutes, _ := routesWith(t, e, AccessCredential)
 
@@ -143,7 +143,7 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 	// The tokens are good: what follows is refused for being wrong, not
 	// because the routes are broken.
 	t.Run("authenticated", func(t *testing.T) {
-		for _, target := range real {
+		for _, target := range pages {
 			if p := e.raw(http.MethodGet, target, cookie(session)); p.Status != http.StatusOK {
 				t.Errorf("%s with a session: status %d", target, p.Status)
 			}
@@ -183,7 +183,7 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 			"garbage":                   "ghm_aaaa.bbbb",
 		}
 		for name, value := range badSessions {
-			for _, target := range real {
+			for _, target := range pages {
 				refusedPage(t, name+" on "+target, http.MethodGet, e.raw(http.MethodGet, target, cookie(value)), true)
 			}
 		}
@@ -196,14 +196,14 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 		for _, r := range gitRoutes {
 			refusedGit(t, "session cookie on "+r.target, e.raw(r.method, r.target, cookie(session)), false)
 		}
-		for _, target := range real {
+		for _, target := range pages {
 			refusedPage(t, "credential on "+target, http.MethodGet, e.raw(http.MethodGet, target, basic(cred)), false)
 		}
 	})
 
 	t.Run("expired", func(t *testing.T) {
 		e.Clock.Advance(12*time.Hour + time.Second)
-		for _, target := range real {
+		for _, target := range pages {
 			refusedPage(t, "expired session on "+target, http.MethodGet, e.raw(http.MethodGet, target, cookie(session)), true)
 		}
 		// The credential outlives the session, to its own limit.

@@ -238,8 +238,16 @@ func TestBrowseRefs(t *testing.T) {
 			t.Errorf("branch %+v", b)
 		}
 	}
-	if len(names) != 4 || names[3] != "aaa-old" || !slices.IsSorted(names[:3]) {
-		t.Errorf("branches = %v; want the three recent ones by name, then aaa-old", names)
+	// Newest first, then by name. The three recent commits were made at
+	// the wall clock and may or may not share a second.
+	ordered := slices.IsSortedFunc(branches, func(a, b RefInfo) int {
+		if c := b.Time.Compare(a.Time); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	if len(names) != 4 || names[3] != "aaa-old" || !ordered {
+		t.Errorf("branches = %v; want newest first, then by name, with aaa-old last", names)
 	}
 	last := branches[3]
 	if last.Time.Unix() != 1000000000 || last.Subject != "ancient <i>subject</i>" || last.OID != old {

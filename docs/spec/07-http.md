@@ -44,9 +44,11 @@ Authentication:
   globally, in one-minute windows: past 10 failures from an address, or 200
   in total, further failures get `429` with `Retry-After`. A valid session
   or credential is never refused by the limiter, because behind an ingress
-  every client shares one address. Sign-ins that failed at the identity
-  provider are counted separately and checked before the token exchange, so
-  a client cannot make the service hammer the provider.
+  every client shares one address. Nor does any failure count gate a
+  sign-in: a login-state cookie is free, so such a gate would let anyone who
+  can reach the port lock everybody out. The identity provider is protected
+  by a bound instead: at most 4 token exchanges run at once, and further
+  callbacks wait their turn.
 
 Routes (`{repo}` is `owner/name`, or `owner/name~<id>` to address a repository
 shadowed by another holding the same name; active repositories win a name):
@@ -79,9 +81,20 @@ as a subprocess with arguments after `--end-of-options`, never through a
 shell, with a timeout and an output cap. Upload-pack runs as `git upload-pack
 --stateless-rpc`; only a `Git-Protocol` header of exactly `version=0`, `1` or
 `2` is passed on; request bodies may be gzip-compressed and are capped (16
-MiB as sent, eight times that inflated); at most 16 git children serve
-clients at once and further requests get `503` with `Retry-After`; a client
-that disconnects takes its child with it.
+MiB as sent, eight times that inflated). A request body is received in full
+before anything is spent on it (each read has 30 seconds, the whole body 5
+minutes, else `408`), so a client that sends slowly or not at all holds no
+slot and no git child. At most 16 git children serve clients at once and
+further requests get `503` with `Retry-After`; a client that disconnects
+takes its child with it, and one that stops reading fails the transfer after
+5 minutes without progress (the same holds for raw files and bundles). A
+failed request is answered with the status text only; what git said goes to
+the log.
+
+The route table is data (`server.Routes`): every route template with the
+authentication it is served behind, by which the server dispatches. A
+template that is not in it requires a session. `OPTIONS *` goes through the
+handler like any request.
 
 Repository content is never served as something a browser would run. The
 raw route answers `text/plain; charset=utf-8` for text (HTML and SVG
@@ -90,7 +103,17 @@ relative images show), and `application/octet-stream` as an attachment for
 everything else. READMEs are rendered from Markdown with raw HTML dropped;
 links are kept only to `http`, `https`, `mailto` or a path inside the
 repository, relative images load from the raw route and remote ones become
-plain links. File pages are highlighted with CSS classes, up to 256 KiB (1
-MiB plain); a commit page shows at most 512 KiB of diff; logs and the
-timeline are paged; four bundles are assembled at once. `orphaned`, `suspended` and `skipped` repositories with
+plain links. A README over 64 KiB, or one nested beyond what prose produces
+(more than 32 levels of block quotes or list markers on a line, or of
+unclosed brackets or parentheses in a paragraph), is shown as text: the
+parser's worst cases are quadratic. File pages are highlighted with CSS
+classes, up to 256 KiB (1 MiB plain); a file of more than 20,000 lines, or
+of more than 2,000 lines averaging under 16 bytes, is printed in one block
+without per-line markup, so a page is never much larger than its file.
+Markdown and highlighting run two at a time with 2 seconds each; past
+either bound the content is shown plain, and rendered READMEs are cached by
+blob. A commit page shows at most 512 KiB of diff; logs and the timeline
+are paged. At most 16 repository pages, 8 raw downloads and 4 bundles are
+served at once; a request waits up to 3 seconds for a slot and then gets
+`503` with `Retry-After`. `orphaned`, `suspended` and `skipped` repositories with
 data stay browsable and cloneable; one without data gets a page saying so.

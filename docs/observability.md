@@ -80,7 +80,8 @@ restarted as the writer.
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never
-become label values. `/metrics` also carries the standard Go runtime (`go_*`)
+become label values. The `route` label is a route template of
+`docs/spec/07-http.md` (or `other`), never a request path. `/metrics` also carries the standard Go runtime (`go_*`)
 and process (`process_*`) collectors.
 
 ## What to alert on
@@ -107,7 +108,14 @@ The expressions assume the scrape job is called `ghmirror`.
 | Disk cannot be measured | `increase(ghmirror_disk_probe_errors_total[15m]) > 0` | statfs on the data directory fails. The guard keeps its last answer, or pauses syncing if it never had one. |
 | Retention failing | `increase(ghmirror_retention_passes_total{outcome="error"}[2d]) > 0` | Some repository could not be expired; superseded history is kept longer than `GHM_RETENTION`. |
 
-<!-- integration: add scheduler, retention, github, http and auth alerts here -->
+| Public port failing | `sum(rate(ghmirror_http_requests_total{code=~"5..",code!="503"}[10m])) / sum(rate(ghmirror_http_requests_total[10m])) > 0.05` for 10m | Pages or clones end in server errors; the `ERROR` and `WARN` log records name the route and the cause. |
+| Readers turned away | `sum(rate(ghmirror_http_requests_total{code="503"}[10m])) > 0.1` for 10m | The page, download or bundle slots are full: someone is crawling the mirror, or git is slow (check the volume). |
+| Clones turned away | `increase(ghmirror_upload_pack_requests_total{outcome="busy"}[15m]) > 0`, or `ghmirror_upload_pack_in_flight >= 16` for 15m | Every upload-pack slot is in use; clones get `503` and retry. Usually CI fan-out; shallow or partial clones cost less. |
+| Clones failing | `sum(rate(ghmirror_upload_pack_requests_total{outcome="error"}[15m])) / sum(rate(ghmirror_upload_pack_requests_total[15m])) > 0.2` for 15m | upload-pack fails for many requests: a damaged mirror, a full disk, or clients sending bad requests. |
+| Authentication failures spiking | `sum(rate(ghmirror_auth_failures_total{kind!="rate_limited"}[10m])) > 1` for 10m | Someone is guessing, or an automation holds a clone credential past its 24 hours (`kind="credential"`), or sign-in is broken at the identity provider (`kind="callback"`). |
+| Failures being rate-limited | `increase(ghmirror_auth_failures_total{kind="rate_limited"}[15m]) > 0` | One client keeps presenting bad credentials. Valid sessions and credentials are unaffected. |
+| Rendering falling back | `sum(rate(ghmirror_render_fallbacks_total[15m])) > 0.2` for 15m | READMEs or files are shown as plain text: a repository has content the renderers choke on, or the two render slots are saturated. Cosmetic unless it persists. |
+
 
 ## Traces
 
@@ -123,6 +131,7 @@ with `service.version`. Pending spans are flushed at shutdown.
 | `sync cycle` | `cycle.id` |
 | `repository sync` | `repo.id`, `sync.outcome` |
 | `github <METHOD> <endpoint template>` | `github.endpoint`, `http.status_code` |
+| `HTTP <method> <route template>` | `http.request.method`, `http.route`, `http.response.status_code` |
 
 Spans never carry git arguments, output, URLs with credentials or IDs, or
 tokens. Repository syncs and GitHub API calls are children of their cycle's
@@ -143,6 +152,13 @@ error before that is a single plain line.
 | `cycle_id` | records of one sync cycle |
 | `service` | lifecycle records of one service (`ops server`, ...) |
 | `error` | the failure, as text; never contains a token or git arguments |
+
+Each request on the public port is logged at `info` as `http request` with
+`method`, `route` (the template, such as `/{repo}/-/tree/{rev}/{path}`),
+`status`, `duration_ms`, `bytes` and `subject` (the signed-in user's OIDC
+subject, empty when anonymous). Refused authentication is logged at `warn`
+with its kind and the client address. Paths, query strings, cookies,
+credentials and authorization codes are never logged.
 
 Each git child is logged at `debug` with its subcommand, outcome, exit code
 and duration; each GitHub API call with its endpoint template and status. Records worth knowing:

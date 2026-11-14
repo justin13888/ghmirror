@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -93,8 +94,9 @@ func TestServeRunsThePublicServer(t *testing.T) {
 	if !strings.Contains(s.stderr.String(), `"msg":"http server stopped"`) {
 		t.Errorf("the public server did not report stopping:\n%s", s.stderr.String())
 	}
-	if _, err := http.Get(base + "/static/style.css"); err == nil { //nolint:noctx // expecting a refused connection
-		t.Error("the public port still answers after shutdown")
+	if conn, err := net.Dial("tcp", strings.TrimPrefix(base, "http://")); err == nil {
+		_ = conn.Close()
+		t.Error("the public port still accepts connections after shutdown")
 	}
 }
 

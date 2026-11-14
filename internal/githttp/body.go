@@ -51,7 +51,7 @@ func (s *spool) Reader() (io.Reader, error) {
 func (s *spool) Close() {
 	if s.file != nil {
 		_ = s.file.Close()
-		_ = os.Remove(s.file.Name())
+		_ = os.Remove(s.file.Name()) //nolint:gosec // G703: the name os.CreateTemp chose
 		s.file = nil
 	}
 }
