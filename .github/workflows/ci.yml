@@ -45,11 +45,62 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$TITLE" | convco check --from-stdin --strip
 
+  e2e-dex:
+    name: OIDC interop (Dex)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: go-${{ runner.os }}-
+      - run: mise run e2e:dex
+        env:
+          CONTAINER_ENGINE: docker
+
+  e2e-k8s:
+    name: Kubernetes end-to-end (k3d, Flux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: go-${{ runner.os }}-
+      - run: mise run e2e:k8s
+        env:
+          CONTAINER_ENGINE: docker
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-k8s-logs
+          path: e2e-k8s-logs
+          retention-days: 7
+
+  # The release build without publishing: both image platforms and the chart
+  # package, so that a release cannot be the first time they are built.
+  release-dry-run:
+    name: Release dry run
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/release.yml
+    with:
+      version: 0.0.0-dev
+      publish: false
+
   # The single required status check: green only if every job above is.
   ci-ok:
     name: CI
     if: always()
-    needs: [check, commits]
+    needs: [check, commits, e2e-dex, e2e-k8s, release-dry-run]
     runs-on: ubuntu-24.04
     steps:
       - name: All jobs succeeded or were skipped

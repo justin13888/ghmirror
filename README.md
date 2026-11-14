@@ -4,9 +4,8 @@ Read-only GitHub mirror: continuously mirrors every repository a GitHub App can
 read, keeps history upstream has discarded, and serves it over HTTP as a web
 browser and `git clone`.
 
-Under construction: the mirroring engine, the ops port and the deployment
-artifacts below are in place; the web interface and `git clone` are landing.
-The design is in [docs/spec.md](docs/spec.md).
+The design is in [docs/spec.md](docs/spec.md); what it reports about itself
+and what to alert on is in [docs/observability.md](docs/observability.md).
 
 ## Deploy
 

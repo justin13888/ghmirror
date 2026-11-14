@@ -20,9 +20,15 @@ when behaviour changes.
 
 ```bash
 mise run check   # the whole gate; CI runs exactly this
-mise run test    # tests only, race detector on
+mise run test    # unit and package tests only, race detector on
+mise run e2e     # the real binary against the fakes (build tag `e2e`; part of check)
 mise run fuzz    # every fuzz target briefly
 ```
+
+CI also runs `mise run e2e:dex` (OIDC against a real Dex), `mise run e2e:k8s`
+(image, chart and Flux on k3d) and a release dry run (both image platforms,
+chart package). Chart changes are covered by `chart:lint`, `chart:validate`
+and `chart:invariants`, all part of `check`.
 
 - No file over 400 lines (`mise run file-length`). Split by responsibility;
   there is no exemption list for source files.
