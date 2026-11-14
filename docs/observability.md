@@ -79,7 +79,7 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_http_request_duration_seconds` | histogram | `route` | Duration of requests on the public port by route template. |
 | `ghmirror_render_fallbacks_total` | counter | `kind` | READMEs and files shown as plain text because rendering was refused, busy or over its time budget, by kind (markdown, highlight). |
 | `ghmirror_upload_pack_in_flight` | gauge | | Smart-HTTP git children currently running. |
-| `ghmirror_upload_pack_requests_total` | counter | `outcome` | Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden). |
+| `ghmirror_upload_pack_requests_total` | counter | `outcome` | Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden, unsynced). |
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never

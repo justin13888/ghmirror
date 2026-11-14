@@ -77,7 +77,7 @@
 <tbody>
 {{range .}}<tr>
 <td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if .Private}} <span class="badge">private</span>{{end}}{{if .Archived}} <span class="badge">archived</span>{{end}}{{if .Fork}} <span class="badge">fork</span>{{end}}</td>
-<td><span class="badge status-{{.Status}}">{{.Status}}</span></td>
+<td><span class="badge status-{{.Status}}">{{.Status}}</span>{{if .NotMirrored}} <span class="muted">not mirrored yet</span>{{end}}</td>
 <td>{{template "time" .LastSync}}</td>
 <td class="num">{{.Size}}</td>
 <td class="err">{{.LastError}}</td>

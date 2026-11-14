@@ -121,3 +121,14 @@ are paged. At most 16 repository pages, 8 raw downloads and 4 bundles are
 served at once; a request waits up to 3 seconds for a slot and then gets
 `503` with `Retry-After`. `orphaned`, `suspended` and `skipped` repositories with
 data stay browsable and cloneable; one without data gets a page saying so.
+
+A repository is served once a sync of it has completed: the state DB has a
+last successful sync for it, or its mirror has a snapshot log (a mirror whose
+state row was lost). Until then a `pending` or `failing` repository is "not
+mirrored yet", whether or not its first sync has already created
+`repos/<id>.git` (the directory is kept for the retry): its page says so,
+with the last sync error, and shows no clone URL and no tabs; its other pages
+are `404`; the repository list marks it, going by the state DB alone; and git
+requests get `503` with `Retry-After: 60` and a one-line plain-text body
+instead of an empty repository that would clone with exit 0. A repository
+that is empty upstream and has been synced is browsed and cloned as empty.

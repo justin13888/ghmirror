@@ -163,10 +163,11 @@ func TestInfoRefs(t *testing.T) {
 		}
 	}
 
-	// A repository that is known but was never cloned has nothing to serve.
+	// A repository that is known but was never cloned is not there yet
+	// (TestNeverSyncedRepositoryIsNotServed has the rest).
 	e.Add(2, "acme/pending")
 	resp, _ = do(t, http.MethodGet, e.url("acme/pending.git/info/refs?service=git-upload-pack"), nil)
-	if resp.StatusCode != http.StatusNotFound {
+	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("never-cloned repository: status %d", resp.StatusCode)
 	}
 }

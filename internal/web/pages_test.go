@@ -221,7 +221,7 @@ func TestRepositoriesWithoutData(t *testing.T) {
 		t.Error("a repository without data shows tabs that lead nowhere")
 	}
 	for _, page := range []string{"tree/main", "blob/main/x", "raw/main/x", "commits/main", "refs", "history", "snapshot/5", "bundle?at=2030-01-01T00:00:00Z"} {
-		wantPage(t, page, e.get("/acme/pending/-/"+page), http.StatusNotFound, "Nothing to browse")
+		wantPage(t, page, e.get("/acme/pending/-/"+page), http.StatusNotFound, "Not mirrored yet")
 	}
 
 	wantPage(t, "empty", e.get("/acme/empty"), http.StatusOK, "This repository is empty", "git clone")

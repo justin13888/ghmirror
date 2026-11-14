@@ -169,7 +169,8 @@ podman compose up -d    # docker: docker compose up -d
 
 Open the public URL and sign in. The front page lists every repository with
 its sync state; **Status** shows the last sync cycle and anything failing.
-The first cycle starts at once; large repositories take a while to appear.
+The first cycle starts at once; until its first sync has finished a
+repository is listed as *not mirrored yet* and `git clone` of it answers 503.
 
 To clone, open **Clone credential** in the top bar and create one (valid 24
 hours). Git asks for a user name, which can be anything, and a password,

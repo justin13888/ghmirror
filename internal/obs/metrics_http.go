@@ -30,7 +30,7 @@ func (m *Metrics) registerHTTP() {
 		"Duration of requests on the public port by route template.",
 		[]float64{0.005, 0.02, 0.1, 0.5, 2, 10, 60, 600, 3600}, "route")
 	m.UploadPack = m.counterVec("ghmirror_upload_pack_requests_total",
-		"Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden).", "outcome")
+		"Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden, unsynced).", "outcome")
 	m.UploadPackInFlight = m.gauge("ghmirror_upload_pack_in_flight",
 		"Smart-HTTP git children currently running.")
 	m.AuthFailures = m.counterVec("ghmirror_auth_failures_total",
