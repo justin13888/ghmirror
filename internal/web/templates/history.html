@@ -1,0 +1,18 @@
+{{define "content"}}{{with .Data}}
+<p class="muted">Every change of this repository's branches and tags that the mirror observed, newest first. Tips that upstream overwrote or deleted are kept under <code>refs/ghmirror/archive/</code> for the retention window and can be fetched.</p>
+{{range .Rows}}<section class="card snap">
+<h3><a href="{{.URL}}">{{template "time" .When}}</a> <span class="muted">{{.When.Abs}}</span>{{if .Expired}} <span class="badge status-expired">expired</span>{{end}}</h3>
+{{if .Changes}}<ul class="changes">
+{{range .Changes}}<li><span class="badge change-{{.Kind}}">{{.Kind}}</span> <strong>{{.Ref}}</strong>
+{{if .Old}}{{if .OldURL}}<a href="{{.OldURL}}"><code>{{short .Old}}</code></a>{{else}}<code>{{short .Old}}</code>{{end}}{{end}}{{if and .Old .New}} → {{end}}{{if .New}}<a href="{{.NewURL}}"><code>{{short .New}}</code></a>{{end}}
+{{if .Fetch}}<br><span class="muted">kept as <code>{{.Archive}}</code>; to get it back:</span>
+<pre><code>{{.Fetch}}</code></pre>{{end}}
+{{if .Gone}}<br><span class="muted">the old tip is past the retention window and is gone</span>{{end}}
+</li>
+{{end}}</ul>
+{{else}}<p class="muted">The default branch changed.</p>{{end}}
+</section>
+{{else}}<p class="notice">Nothing has been observed in this repository yet.</p>
+{{end}}
+{{template "pager" .}}
+{{end}}{{end}}

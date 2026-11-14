@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Data}}
+<p class="revline">Commits on <strong>{{.Rev}}</strong> · <a href="{{.TreeURL}}">files</a></p>
+<table class="list commits">
+<tbody>
+{{range .Rows}}<tr>
+<td class="sha"><a href="{{.URL}}"><code>{{short .SHA}}</code></a></td>
+<td class="name">{{.Subject}}</td>
+<td class="muted">{{.Author}}</td>
+<td>{{template "time" .When}}</td>
+</tr>
+{{else}}<tr><td class="muted">No commits on this page.</td></tr>
+{{end}}</tbody>
+</table>
+{{template "pager" .}}
+{{end}}{{end}}

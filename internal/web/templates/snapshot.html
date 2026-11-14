@@ -1,0 +1,20 @@
+{{define "content"}}{{with .Data}}
+<h2>Refs as of {{.Asked.Abs}}</h2>
+<p class="muted">Observed {{template "time" .Observed}} ({{.Observed.Abs}}).{{if .Head}} Default branch: <strong>{{.Head}}</strong>.{{end}}</p>
+{{if .Expired}}<p class="error">This snapshot is expired: history it refers to was removed after the retention window. Some links below lead nowhere and it cannot be bundled.</p>{{end}}
+{{if .BundleURL}}<section class="card">
+<p><a class="action" href="{{.BundleURL}}">Download a bundle of this snapshot</a></p>
+<p class="muted">A bundle is a file git can clone from, holding exactly these refs:</p>
+<pre><code>{{.Clone}}</code></pre>
+</section>{{end}}
+<table class="list refs">
+<tbody>
+{{range .Refs}}<tr>
+<td class="name">{{.Name}}</td>
+<td class="sha"><a href="{{.TreeURL}}"><code>{{short .SHA}}</code></a></td>
+<td><a href="{{.TreeURL}}">files</a> · <a href="{{.LogURL}}">commits</a></td>
+</tr>
+{{else}}<tr><td class="muted">The repository had no refs.</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}{{end}}

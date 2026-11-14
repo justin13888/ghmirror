@@ -1,0 +1,16 @@
+{{define "content"}}{{with .Data}}
+<section class="card clone">
+<h2>Clone</h2>
+<pre><code>git clone {{.CloneURL}}</code></pre>
+<p class="muted">Git asks for a password: use a <a href="/auth/credential">clone credential</a>, with any user name. This mirror is read-only.</p>
+<p class="muted">Last successful sync: {{template "time" .LastSync}}</p>
+{{if .LastError}}<p class="error">Last sync error: {{.LastError}}</p>{{end}}
+</section>
+{{if .Empty}}<p class="notice">This repository is empty: it has no commits.</p>{{end}}
+{{with .Latest}}<p class="latest"><a href="{{.URL}}"><code>{{short .SHA}}</code></a> {{.Subject}} <span class="muted">· {{.Author}} · {{template "time" .When}}</span></p>{{end}}
+{{with .Tree}}
+<p class="revline">On <strong>{{.Rev}}</strong> · <a href="{{.CommitsURL}}">commits</a></p>
+{{template "entries" .Entries}}
+{{with .Readme}}{{template "readme" .}}{{end}}
+{{end}}
+{{end}}{{end}}
