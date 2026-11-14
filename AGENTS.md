@@ -27,7 +27,9 @@ mise run fuzz    # every fuzz target briefly
 
 CI also runs `mise run e2e:dex` (OIDC against a real Dex), `mise run e2e:k8s`
 (image, chart and Flux on k3d) and a release dry run (both image platforms,
-chart package). Chart changes are covered by `chart:lint`, `chart:validate`
+chart package). `e2e:k8s` needs docker, or rootless podman with its
+docker-compatible socket and the `cpuset` cgroup controller delegated to your
+user. Chart changes are covered by `chart:lint`, `chart:validate`
 and `chart:invariants`, all part of `check`.
 
 - No file over 400 lines (`mise run file-length`). Split by responsibility;
@@ -36,7 +38,14 @@ and `chart:invariants`, all part of `check`.
   Drive time through an injected clock, never `time.Sleep` for correctness.
 - Line coverage of `internal/` stays at or above 80%.
 - Every acceptance criterion in `docs/spec/12-acceptance.md` has a test named
-  `TestAcceptance_<ID>`.
+  `TestAcceptance_<ID>`; `mise run acceptance:check` (part of `check`) fails
+  on a criterion without a test or a test without a criterion.
+- `README.md` is the user documentation and is executed:
+  `TestAcceptance_ReadmeOnly` (`test/e2e`) runs its commands and settings
+  against the fakes, `e2e:k8s` applies its Flux manifests, and
+  `internal/config/docs_test.go` holds its defaults to the code. Keep every
+  section to about 15 lines; a command, flag, value or route it names must
+  exist.
 - Handle every error; wrap with `%w` and context. No `panic` outside `main`
   and tests.
 - Git runs only through `internal/gitx`, with arguments after
@@ -60,4 +69,7 @@ trailers.
 ## Releases
 
 release-please maintains a release pull request; merging it tags the version
-and publishes the image and chart to ghcr.io. Never tag or bump by hand.
+and publishes the image and chart to ghcr.io. Never tag or bump by hand. That
+pull request is opened with the workflow's own token, which GitHub does not
+run CI for: close and reopen it once to run the checks before merging (or
+add a `RELEASE_PLEASE_TOKEN` secret holding a token of a GitHub App or user).
