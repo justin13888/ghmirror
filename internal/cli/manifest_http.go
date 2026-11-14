@@ -70,18 +70,19 @@ func (f *manifestFlow) page(w http.ResponseWriter, code int, d pageData) {
 	_ = manifestPage.Execute(w, d)
 }
 
-// handler serves the form at "/" and GitHub's redirect at "/callback".
+// handler serves the form at "/start/<token>" and GitHub's redirect at
+// "/callback", to GET only: a HEAD or a prefetch must not spend the code.
 func (f *manifestFlow) handler(flowCtx context.Context) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Host != f.host:
 			// A page on another origin made the browser resolve its name
 			// to this server (DNS rebinding): it must not read the state.
-			f.page(w, http.StatusMisdirectedRequest, pageData{Title: "Wrong host", Lines: []string{"Open " + f.base + "/ instead."}})
-		case r.Method != http.MethodGet && r.Method != http.MethodHead:
-			w.Header().Set("Allow", "GET, HEAD")
+			f.page(w, http.StatusMisdirectedRequest, pageData{Title: "Wrong host", Lines: []string{startAgain}})
+		case r.Method != http.MethodGet:
+			w.Header().Set("Allow", "GET")
 			f.page(w, http.StatusMethodNotAllowed, pageData{Title: "Method not allowed"})
-		case r.URL.Path == "/":
+		case f.isStart(r.URL.Path):
 			f.form(w)
 		case r.URL.Path == manifestCallbackPath:
 			f.callback(flowCtx, w, r)
@@ -89,6 +90,16 @@ func (f *manifestFlow) handler(flowCtx context.Context) http.Handler {
 			f.page(w, http.StatusNotFound, pageData{Title: "Not found"})
 		}
 	})
+}
+
+// startAgain sends the user back to the terminal: the page's URL is a
+// secret and is never repeated in a response.
+const startAgain = "Open the URL the ghmirror app-manifest command printed in the terminal."
+
+// isStart reports whether path is the page with the form.
+func (f *manifestFlow) isStart(path string) bool {
+	token, ok := strings.CutPrefix(path, manifestStartPath)
+	return ok && f.token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(f.token)) == 1
 }
 
 func (f *manifestFlow) form(w http.ResponseWriter) {
@@ -116,13 +127,13 @@ func (f *manifestFlow) callback(ctx context.Context, w http.ResponseWriter, r *h
 		// exchanged and the flow keeps waiting for the real one.
 		f.page(w, http.StatusBadRequest, pageData{
 			Title: "State mismatch",
-			Lines: []string{"This request does not belong to the running ghmirror app-manifest command. Start again from " + f.base + "/."},
+			Lines: []string{"This request does not belong to the running ghmirror app-manifest command.", startAgain},
 		})
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
-		f.page(w, http.StatusBadRequest, pageData{Title: "Missing code", Lines: []string{"GitHub's redirect carried no code. Start again from " + f.base + "/."}})
+		f.page(w, http.StatusBadRequest, pageData{Title: "Missing code", Lines: []string{"GitHub's redirect carried no code.", startAgain}})
 		return
 	}
 	// The code is single-use: the first valid redirect decides the outcome.

@@ -20,11 +20,18 @@ import (
 )
 
 // reader is a data directory opened for reading only: no writer lock, a
-// query-only state DB and a mirror store that refuses every mutation. It
-// works next to a running `serve`, and needs nothing but GHM_DATA_DIR.
+// state DB opened read-only and a mirror store that refuses every mutation.
+// It works next to a running `serve` and on a directory it cannot write to,
+// and needs nothing but GHM_DATA_DIR. It never changes a repository or the
+// state DB; the one thing that can appear is SQLite's transient
+// state.db-wal/-shm pair, when it is missing and the directory is writable.
 type reader struct {
 	state   *state.Store
 	mirrors *mirror.Store
+	// scratch is HOME and TMPDIR of the git children, outside the data
+	// directory: a reader must work where it cannot write (a read-only
+	// mount of a backup, another user's volume) and leave nothing behind.
+	scratch string
 }
 
 func (a *App) openReader(ctx context.Context) (*reader, error) {
@@ -44,22 +51,31 @@ func (a *App) openReader(ctx context.Context) (*reader, error) {
 	if err != nil {
 		return nil, err
 	}
+	r := &reader{state: st}
+	if r.scratch, err = os.MkdirTemp("", "ghmirror-read-*"); err != nil {
+		r.close()
+		return nil, err
+	}
 	log := obs.NewLogger(a.stderr, cfg.LogLevel)
-	git, err := gitx.New(gitx.Options{Home: layout.Home, TmpDir: layout.Tmp, Logger: log})
+	git, err := gitx.New(gitx.Options{Home: r.scratch, TmpDir: r.scratch, Logger: log})
 	if err != nil {
-		_ = st.Close()
+		r.close()
 		return nil, err
 	}
 	// No Lock: the store is read-only by construction.
-	mirrors, err := mirror.NewStore(mirror.Options{Root: layout.Repos, Git: git, Logger: log})
-	if err != nil {
-		_ = st.Close()
+	if r.mirrors, err = mirror.NewStore(mirror.Options{Root: layout.Repos, Git: git, Logger: log}); err != nil {
+		r.close()
 		return nil, err
 	}
-	return &reader{state: st, mirrors: mirrors}, nil
+	return r, nil
 }
 
-func (r *reader) close() { _ = r.state.Close() }
+func (r *reader) close() {
+	_ = r.state.Close()
+	if r.scratch != "" {
+		_ = os.RemoveAll(r.scratch)
+	}
+}
 
 // repo resolves a repository reference ("owner/name" or "owner/name~<id>")
 // the way the web interface does and opens its mirror.

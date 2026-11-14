@@ -197,11 +197,15 @@ discovery re-adopts existing `repos/<id>.git` directories.
 
 Migrations are embedded and applied at start. Only the process holding
 `<data>/.ghmirror/lock` syncs, maintains or prunes; a second process serves
-read-only: it opens the state DB query-only (and refuses to start on a schema
-version it does not expect) and its repository store rejects every mutating
-operation. A writable repository store can only be built from the held lock,
-which it keeps alive; a store built without one is read-only, and one whose
-lock has been released becomes read-only.
+read-only: it opens the state DB file read-only (and refuses to start on a
+schema version it does not expect) and its repository store rejects every
+mutating operation. A writable repository store can only be built from the
+held lock, which it keeps alive; a store built without one is read-only, and
+one whose lock has been released becomes read-only. `serve` waits up to 60
+seconds at startup for the lock (a predecessor may still be shutting down)
+before it settles for read-only mode. A read-only process reports
+`ghmirror_writer 0`, tries the lock every 30 seconds, and exits non-zero once
+it is free, to be restarted as the writer; it never promotes itself in place.
 
 ## 7. HTTP interface (public port, default `:8080`)
 
@@ -254,17 +258,17 @@ bounded.
 
 ## 8. Ops interface (internal port, default `:9090`, unauthenticated)
 
-- `/healthz`: process is up.
-- `/readyz`: `200` when every named readiness check passes, `503` otherwise,
-  with a JSON body listing each check and its result. The checks are
-  `state_db` (the state DB answers) and `public_listener` (the public
-  listener is accepting). Sync freshness is deliberately not part of
-  readiness.
-- `/metrics`: Prometheus. Every `ghmirror_*` metric is listed in
-  `docs/observability.md`; a test fails if the two differ. The Go runtime and
-  process collectors are served alongside.
-
-Any other path is `404`; only `GET` and `HEAD` are allowed.
+- `/healthz`: process is up. `serve` opens the ops port first, so this
+  answers while the writer lock is awaited and startup recovery runs.
+- `/readyz`: `200` when every named readiness check passes, else `503`, with
+  a JSON body listing each check and its result: `startup` (every service has
+  started), `state_db` (the state DB answers), `public_listener` (the public
+  listener is accepting). A check has 5 seconds and is never evaluated twice
+  at once. Sync freshness is deliberately not part of readiness.
+- `/metrics`: Prometheus, with the Go runtime and process collectors. Every
+  `ghmirror_*` metric is listed in `docs/observability.md`; a test fails if
+  the two differ.
+- Any other path is `404`; only `GET` and `HEAD` are allowed.
 
 Traces: OpenTelemetry over OTLP/HTTP, enabled when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Spans: sync cycle, repository sync, each git command, each GitHub API
@@ -278,37 +282,41 @@ after each completed cycle.
 and data dir; print what would be mirrored and skipped), `refs-at <repo>
 <RFC3339>`, `export <repo> --at <RFC3339>` (bundle to stdout), `app-manifest`
 (create the GitHub App through a localhost callback; writes the App ID and
-key), `version`, `help [command]`.
+key), `version`, `help [command]`. Exit codes: `0` success, `1` failure, `2`
+usage error. Errors are one line on stderr, output on stdout, logs JSON on stderr.
 
-- Exit codes: `0` success, `1` the command failed, `2` the command line was
-  wrong (nothing was attempted). An error is one line on stderr; command
-  output goes to stdout; logs are JSON on stderr.
-- `serve` starts its services in a fixed order (ops server, scheduler,
-  retention, public server; the middle two only in the writer) and on SIGINT
-  or SIGTERM stops them in reverse order within 20 seconds, then closes the
-  state DB, releases the lock and flushes traces. If a service stops by
-  itself, or does not stop in time, the others are stopped and the exit code
-  is `1`. When another process holds the writer lock, `serve` logs that and
-  serves read-only (section 6).
-- `check` prints one line per check (`ok`, `FAIL` or `skip`, the last for a
-  check whose prerequisite failed) and exits `1` if any failed. It takes no
-  lock, opens the state DB query-only and may run next to `serve`. Free space
-  below `min_free` is a failure.
-- `refs-at` and `export` take `<repo>` as the web interface does (`owner/name`
-  or `owner/name~<id>`). They need only `GHM_DATA_DIR`, take no lock, create
-  nothing and may run next to `serve`. `refs-at` prints the snapshot's `refs`
-  file (section 4) and names the snapshot on stderr; for an expired snapshot
-  it still prints the map and says so, while `export` fails. `export` refuses
-  to write to a terminal.
+- `serve` opens the ops port, takes the writer lock (section 6), opens the
+  state DB, runs startup recovery (writer only), then starts the scheduler
+  and retention (writer only) and the public server. On SIGINT or SIGTERM it
+  stops them in reverse order within 20 seconds, flushes traces (2 seconds at
+  most; a failure is a logged warning only), closes the state DB and releases
+  the lock. A signal during startup abandons the startup cleanly; a second
+  signal kills the process at once. A service that stops by itself stops the
+  others and the exit code is `1`. If a service does not stop in time the
+  exit code is `1` and the lock is kept until the process is gone: nothing
+  else may become the writer while this process might still be writing.
+- `check` prints one line per check (`ok`, `FAIL`, or `skip` when a
+  prerequisite failed) and exits `1` if any failed, free space below `min_free`
+  included. It takes no lock, opens the state DB read-only and may run next to `serve`.
+- `refs-at` and `export` take `<repo>` as the web interface does. They need
+  only `GHM_DATA_DIR`, take no lock, may run next to `serve`, and never
+  change the state DB or a repository; git's `HOME` and `TMPDIR` are a
+  scratch directory elsewhere. On a data directory they cannot write to (a
+  read-only mount of a backup) they create nothing; on a writable one SQLite
+  may create its transient `state.db-wal`/`-shm` files, and nothing else. A
+  time before the first snapshot, including any before 1970, is an error.
+  `refs-at` prints the snapshot's `refs` file (section 4) and names the snapshot on
+  stderr, also for an expired one, which `export` refuses, as it does a terminal.
 - `app-manifest [--org <name>] [--name <app>] [--out <dir>] [--listen <addr>]
-  [--github-url <url>] [--github-api-url <url>]` serves a page on a loopback
-  address (default `127.0.0.1:0`) whose single button posts the App manifest
-  to GitHub: a private App with `contents: read` and `metadata: read`, no
-  events and an inactive webhook. GitHub's redirect is accepted only with the
-  state this run generated; its code is exchanged for the App's ID and key,
+  [--github-url <url>] [--github-api-url <url>]` serves, on a loopback
+  address, a page whose single button posts the App manifest to GitHub: a
+  private App with `contents: read` and `metadata: read`, no events, an
+  inactive webhook. The page's path contains a random token only the terminal
+  shows (`/` is `404`). GitHub's redirect is accepted only as a `GET` with
+  this run's state; its code is exchanged once for the App's ID and key,
   written to `<out>/ghmirror-app-id` and `<out>/ghmirror-app.private-key.pem`
   (mode 0600). Existing files are never overwritten: the command fails before
-  serving anything. It gives up after one hour.
+  serving anything, and the write refuses a file that appeared since. It gives up after one hour.
 
 ## 10. Configuration
 
@@ -342,11 +350,9 @@ Value formats: durations are Go durations with an optional leading day count
 disabling the guard; globs are lower-cased and must have the form
 `owner/repo`; in YAML the two glob settings, and only those, may be lists. Every problem is
 reported at once, naming the variable. Port `0` in a listen address lets the
-operating system choose; the bound address is logged.
-
-`refs-at`, `export` and `app-manifest` read only `GHM_DATA_DIR`,
-`GHM_LOG_LEVEL` and the two GitHub URLs: the other settings are neither
-required nor validated for them, though unknown names are still errors.
+operating system choose; the bound address is logged. `refs-at`, `export` and
+`app-manifest` read only `GHM_DATA_DIR`, `GHM_LOG_LEVEL` and the two GitHub
+URLs: nothing else is required or validated, but unknown names are errors.
 
 ## 11. Packages
 

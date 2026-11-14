@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/clock"
@@ -19,17 +20,27 @@ import (
 	"github.com/justin13888/ghmirror/internal/version"
 )
 
-// StateReadyCheck is the name of the readiness check `serve` registers
-// itself: the state DB answers.
-const StateReadyCheck = "state_db"
+// Names of the readiness checks `serve` registers itself.
+const (
+	// StartupReadyCheck fails until every service has started: the ops
+	// port answers /healthz from the first moment, and /readyz says 503
+	// while the lock is awaited and recovery runs.
+	StartupReadyCheck = "startup"
+	// StateReadyCheck: the state DB answers.
+	StateReadyCheck = "state_db"
+)
 
-// closeTimeout bounds releasing the components after the services stopped:
-// closing the state DB, releasing the lock, flushing traces.
-const closeTimeout = 5 * time.Second
+const (
+	// closeTimeout bounds each function registered with OnClose.
+	closeTimeout = 3 * time.Second
+	// defaultTraceTimeout bounds the final trace flush. A collector that is
+	// slow or gone costs this long at shutdown and nothing else.
+	defaultTraceTimeout = 2 * time.Second
+)
 
-// Components is everything `serve` builds before any service runs, and the
-// list of services it will run. wireServe (wire.go) receives it to add the
-// services of the other packages.
+// Components is everything `serve` builds before the services of the other
+// packages start, and the list of services it runs. wireServe (wire.go)
+// receives it to add those services.
 type Components struct {
 	Config  *config.Config
 	Logger  *slog.Logger
@@ -48,11 +59,14 @@ type Components struct {
 	// Readiness is what /readyz evaluates. Register a check for anything
 	// that must work before the process can serve a request.
 	Readiness *obs.Readiness
-	// Ops is the ops server; it is already in the service list.
+	// Ops is the ops server. It is the first service and is already
+	// running when wireServe is called.
 	Ops *obs.OpsServer
 
-	services []Service
-	closers  []closer
+	services     []Service
+	closers      []closer
+	started      atomic.Bool
+	traceTimeout time.Duration
 }
 
 type closer struct {
@@ -88,117 +102,72 @@ func (c *Components) Services() []string {
 	return names
 }
 
-// OnClose registers a function to run after every service has stopped.
-// Functions run in reverse order of registration, each with a context that
-// carries the remaining close deadline.
+// OnClose registers a function to run after every service has stopped,
+// before the state DB is closed and the writer lock released. Functions run
+// in reverse order of registration, each with a live context that carries a
+// short deadline. They do not run when a service failed to stop.
 func (c *Components) OnClose(name string, fn func(context.Context) error) {
 	c.closers = append(c.closers, closer{name: name, fn: fn})
 }
 
-// Close releases the components in reverse order of construction. It keeps
-// going after a failure and returns every error joined.
+// Close releases the components once every service has stopped: the OnClose
+// functions, the trace flush, the state DB and, last, the writer lock. It
+// works with a context that is already cancelled (it always is, after a
+// signal), keeps going after a failure and returns every error joined. A
+// failed trace flush is a warning, never an error.
 func (c *Components) Close(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
 	var errs []error
 	for i := len(c.closers) - 1; i >= 0; i-- {
-		if err := c.closers[i].fn(ctx); err != nil {
+		cctx, cancel := context.WithTimeout(ctx, closeTimeout)
+		if err := c.closers[i].fn(cctx); err != nil {
 			errs = append(errs, fmt.Errorf("close %s: %w", c.closers[i].name, err))
 		}
+		cancel()
 	}
 	c.closers = nil
+	c.flushTraces(ctx)
+	if c.State != nil {
+		if err := c.State.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if c.Lock != nil {
+		if err := c.Lock.Release(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
-// build constructs the components in dependency order. On failure it
-// releases what it had built.
-func (a *App) build(ctx context.Context, cfg *config.Config, log *slog.Logger) (_ *Components, err error) {
-	c := &Components{Config: cfg, Logger: log, Clock: clock.System{}, Readiness: obs.NewReadiness()}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, c.Close(ctx))
-		}
-	}()
-
-	if c.Tracing, err = obs.SetupTracing(ctx, version.String()); err != nil {
-		return nil, err
-	}
-	c.OnClose("tracing", c.Tracing.Shutdown)
-	c.Metrics = obs.NewMetrics()
-	if err := c.Metrics.Err(); err != nil {
-		return nil, err
-	}
-
-	if c.Layout, err = datadir.Prepare(cfg.DataDir); err != nil {
-		return nil, err
-	}
-	lock, err := c.Layout.Lock()
-	switch {
-	case errors.Is(err, datadir.ErrLocked):
-		log.WarnContext(ctx, "another ghmirror process holds the writer lock: serving read-only; this process will not sync, maintain or prune",
-			"lock", c.Layout.LockFile)
-	case err != nil:
-		return nil, err
-	default:
-		c.Lock = lock
-		c.OnClose("writer lock", func(context.Context) error { return lock.Release() })
-	}
-
-	if c.Writer() {
-		c.State, err = state.Open(ctx, c.Layout.StateDB)
-	} else {
-		c.State, err = state.OpenReadOnly(ctx, c.Layout.StateDB)
-	}
-	if err != nil {
-		return nil, err
-	}
-	c.OnClose("state DB", func(context.Context) error { return c.State.Close() })
-	c.Readiness.Register(StateReadyCheck, c.State.Ping)
-
-	c.Git, err = gitx.New(gitx.Options{
-		Home: c.Layout.Home, TmpDir: c.Layout.Tmp,
-		Logger: log, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := c.Git.CheckVersion(ctx); err != nil {
-		return nil, err
-	}
-	if c.Writer() {
-		// No git child of an earlier process can be alive: the lock is ours.
-		if err := c.Layout.CleanTmp(); err != nil {
-			return nil, err
-		}
-	}
-	c.Mirrors, err = mirror.NewStore(mirror.Options{
-		Root: c.Layout.Repos, Git: c.Git, Lock: c.Lock,
-		Clock: c.Clock, Logger: log, Metrics: c.Metrics,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if c.Writer() {
-		c.startupRecovery(ctx)
-	}
-
-	c.Ops = obs.NewOpsServer(obs.OpsOptions{Addr: cfg.OpsAddr, Metrics: c.Metrics, Readiness: c.Readiness, Logger: log})
-	c.Add(Service{Name: "ops server", Start: c.Ops.Listen, Run: c.Ops.Serve})
-	return c, nil
+// abandon is Close for a shutdown that left a service running. That service
+// may still be writing: releasing the lock would let another process become
+// the writer and run recovery, which deletes the lock files of the git
+// children this one still has. So nothing is released; the lock goes with
+// the process, when everything in it is gone.
+func (c *Components) abandon(ctx context.Context) {
+	c.Logger.ErrorContext(ctx, "a service is still running: keeping the writer lock and the state DB open until the process exits",
+		"writer", c.Writer())
+	c.flushTraces(context.WithoutCancel(ctx))
 }
 
-// startupRecovery is the startup pass of docs/spec.md section 3. A repository that
-// cannot be recovered is logged and left to its next sync: one damaged
-// mirror must not keep every other one from being served.
-func (c *Components) startupRecovery(ctx context.Context) {
-	swept, err := c.Mirrors.SweepTmp()
-	if err != nil {
-		c.Logger.ErrorContext(ctx, "startup: sweep temporary repositories", "error", err.Error())
+func (c *Components) flushTraces(ctx context.Context) {
+	if c.Tracing == nil {
+		return
 	}
-	if err := c.Mirrors.RecoverAll(ctx); err != nil {
-		c.Logger.ErrorContext(ctx, "startup: recovery left problems behind", "error", err.Error())
+	ctx, cancel := context.WithTimeout(ctx, c.traceTimeout)
+	defer cancel()
+	if err := c.Tracing.Shutdown(ctx); err != nil {
+		c.Logger.WarnContext(ctx, "trace flush failed: the last spans may be lost", "error", err.Error())
 	}
-	c.Logger.InfoContext(ctx, "startup recovery done", "swept_tmp_repos", swept)
+}
+
+// startupCheck is the StartupReadyCheck.
+func (c *Components) startupCheck(context.Context) error {
+	if !c.started.Load() {
+		return errors.New("starting")
+	}
+	return nil
 }
 
 // serve mirrors and serves until SIGINT or SIGTERM.
@@ -212,27 +181,80 @@ func (a *App) serve(ctx context.Context, args []string) error {
 	}
 	log := obs.NewLogger(a.stderr, cfg.LogLevel)
 	// From here on stderr is a JSON log stream: failures are log records.
-	fail := func(msg string, err error) error {
+	failed := false
+	fail := func(msg string, err error) {
 		log.ErrorContext(ctx, msg, "error", err.Error())
-		return errReported
+		failed = true
 	}
 	log.InfoContext(ctx, "ghmirror starting", "version", version.String(), "data_dir", cfg.DataDir)
 
-	c, err := a.build(ctx, cfg, log)
-	if err != nil {
-		return fail("startup failed", err)
+	c := &Components{
+		Config: cfg, Logger: log, Clock: clock.System{}, Readiness: obs.NewReadiness(),
+		Metrics: obs.NewMetrics(), traceTimeout: a.traceTimeout,
 	}
-	if err := a.wireServe(ctx, c); err != nil {
-		return fail("startup failed", errors.Join(err, c.Close(ctx)))
+	c.Readiness.Register(StartupReadyCheck, c.startupCheck)
+	if err := c.Metrics.Err(); err != nil {
+		fail("startup failed", err)
+		return errReported
 	}
-	log.InfoContext(ctx, "starting services", "writer", c.Writer(), "services", c.Services(),
-		"readiness_checks", c.Readiness.Names(), "tracing", c.Tracing.Enabled)
+	if c.Tracing, err = a.setupTracing(ctx, version.String()); err != nil {
+		fail("startup failed", err)
+		return errReported
+	}
+	c.Ops = obs.NewOpsServer(obs.OpsOptions{Addr: cfg.OpsAddr, Metrics: c.Metrics, Readiness: c.Readiness, Logger: log})
+	c.Add(Service{Name: "ops server", Start: c.Ops.Listen, Run: c.Ops.Serve})
 
-	runErr := runServices(ctx, log, c.services, a.shutdownTimeout)
-	closeErr := c.Close(ctx)
-	if err := errors.Join(runErr, closeErr); err != nil {
-		return fail("ghmirror stopped with errors", err)
+	// The ops server comes up first, so /healthz answers while the lock is
+	// awaited and recovery runs; everything else starts behind it.
+	// The supervisor holds the signal context and hands every Start the
+	// startup context derived from it.
+	sup := newSupervisor(ctx, log, a.shutdownTimeout, a.after)
+	if sup.Start(c.services[0]) { //nolint:contextcheck // see above
+		switch err := a.startup(sup, c); { //nolint:contextcheck // see above
+		case err == nil:
+		case ctx.Err() != nil:
+			log.InfoContext(ctx, "startup interrupted by the shutdown request", "error", err.Error())
+		default:
+			sup.Abort(fmt.Errorf("startup: %w", err))
+		}
+	}
+	if sup.Ready() {
+		c.started.Store(true)
+		log.InfoContext(ctx, "all services started", "services", c.Services(), "writer", c.Writer())
+	}
+
+	runErr := sup.Wait()
+	if errors.Is(runErr, errStillRunning) {
+		c.abandon(ctx)
+	} else if err := c.Close(ctx); err != nil {
+		runErr = errors.Join(runErr, err)
+	}
+	if runErr != nil {
+		fail("ghmirror stopped with errors", runErr)
+	}
+	if failed {
+		return errReported
 	}
 	log.InfoContext(ctx, "ghmirror stopped")
+	return nil
+}
+
+// startup opens the storage, lets wireServe add its services and starts
+// them. Its context ends with the first signal or the first service to die.
+func (a *App) startup(sup *supervisor, c *Components) error {
+	ctx := sup.StartContext()
+	if err := a.openStorage(ctx, c); err != nil {
+		return err
+	}
+	if err := a.wireServe(ctx, c); err != nil {
+		return err
+	}
+	c.Logger.InfoContext(ctx, "starting services", "writer", c.Writer(), "services", c.Services(),
+		"readiness_checks", c.Readiness.Names(), "tracing", c.Tracing.Enabled)
+	for _, svc := range c.services[1:] {
+		if !sup.Start(svc) {
+			break
+		}
+	}
 	return nil
 }

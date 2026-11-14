@@ -38,6 +38,8 @@ const (
 	AppKeyFile = "ghmirror-app.private-key.pem"
 
 	manifestCallbackPath = "/callback"
+	// manifestStartPath is followed by the page token.
+	manifestStartPath = "/start/"
 	// manifestHomepage is the App's public "homepage" link.
 	manifestHomepage = "https://github.com/justin13888/ghmirror"
 	// manifestHookURL is a placeholder: the manifest must carry a webhook
@@ -80,6 +82,10 @@ type manifestFlow struct {
 	host string
 	// state ties GitHub's redirect to the form this process rendered.
 	state string
+	// token is part of the path of the page that carries the state. Only
+	// the terminal shows it, so another user of this machine who finds
+	// the port cannot fetch the page, read the state and forge a callback.
+	token string
 
 	once   sync.Once
 	result chan error
@@ -189,11 +195,12 @@ func (f *manifestFlow) manifest() appManifest {
 // credentials are on disk, the context ends, or the timeout passes.
 func (f *manifestFlow) run(ctx context.Context, listen string) error {
 	a := f.app
-	var secret [32]byte
+	var secret [48]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return fmt.Errorf("generate state: %w", err)
 	}
-	f.state = hex.EncodeToString(secret[:])
+	f.state = hex.EncodeToString(secret[:32])
+	f.token = hex.EncodeToString(secret[32:])
 
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", listen)
@@ -229,8 +236,8 @@ func (f *manifestFlow) run(ctx context.Context, listen string) error {
 	if f.org != "" {
 		owner = "the organization " + f.org
 	}
-	if _, err := fmt.Fprintf(a.stdout, "Open this URL in a browser on this machine to create the GitHub App under %s:\n\n  %s/\n\n"+
-		"Waiting for GitHub to redirect back (up to %s; Ctrl-C to cancel)...\n", owner, f.base, a.manifestTimeout); err != nil {
+	if _, err := fmt.Fprintf(a.stdout, "Open this URL in a browser on this machine to create the GitHub App under %s:\n\n  %s\n\n"+
+		"Waiting for GitHub to redirect back (up to %s; Ctrl-C to cancel)...\n", owner, f.base+manifestStartPath+f.token, a.manifestTimeout); err != nil {
 		return err
 	}
 

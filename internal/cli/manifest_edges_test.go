@@ -96,15 +96,22 @@ func TestAppManifestCallbackEdges(t *testing.T) {
 		}
 		return loc.Query().Get("code")
 	}
-	call := func(f *manifestFlow, c string) *httptest.ResponseRecorder {
+	request := func(f *manifestFlow, method, c string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:1/callback?state=s3cret&code="+c, nil)
+		req := httptest.NewRequest(method, "http://127.0.0.1:1/callback?state=s3cret&code="+c, nil)
 		f.handler(context.Background()).ServeHTTP(rec, req)
 		return rec
 	}
+	call := func(f *manifestFlow, c string) *httptest.ResponseRecorder { return request(f, http.MethodGet, c) }
 
 	f := newFlow(t.TempDir())
 	c := code(f)
+	// Anything but GET is refused and does not use up the one exchange.
+	for _, method := range []string{http.MethodHead, http.MethodPost} {
+		if rec := request(f, method, c); rec.Code != http.StatusMethodNotAllowed || len(gh.Apps()) != 0 {
+			t.Fatalf("%s callback = %d, %d conversions", method, rec.Code, len(gh.Apps()))
+		}
+	}
 	if rec := call(f, c); rec.Code != 200 {
 		t.Fatalf("first callback = %d", rec.Code)
 	}
@@ -126,8 +133,35 @@ func TestAppManifestCallbackEdges(t *testing.T) {
 	if err := <-f.result; err == nil || !strings.Contains(err.Error(), "was created, but its private key could not be saved") || !strings.Contains(err.Error(), "generate a new private key") {
 		t.Fatalf("result = %v", err)
 	}
-	// The key is saved but the ID is not: the error carries the ID.
+	// A key file that appeared after the command's own check (another run
+	// finishing at the same moment) is never replaced: the write itself
+	// refuses, whatever was checked earlier.
 	dir := t.TempDir()
+	f = newFlow(dir)
+	if err := os.WriteFile(f.keyPath, []byte("the other run's key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec := call(f, code(f)); rec.Code != http.StatusBadGateway {
+		t.Fatalf("callback with a key file in the way = %d", rec.Code)
+	}
+	if err := <-f.result; err == nil || !strings.Contains(err.Error(), "its private key could not be saved") {
+		t.Fatalf("result = %v", err)
+	}
+	if data, _ := os.ReadFile(f.keyPath); string(data) != "the other run's key" {
+		t.Fatalf("the existing key file was overwritten: %q", data)
+	}
+	if _, err := os.Stat(f.idPath); err == nil {
+		t.Fatal("the App ID was written although the key was not")
+	}
+	for _, path := range []string{f.keyPath, filepath.Join(dir, "new")} {
+		existed := path == f.keyPath
+		if err := writeNewFile(path, []byte("x")); (err != nil) != existed {
+			t.Fatalf("writeNewFile(%s) = %v, existing file: %v", path, err, existed)
+		}
+	}
+
+	// The key is saved but the ID is not: the error carries the ID.
+	dir = t.TempDir()
 	f = newFlow(dir)
 	f.idPath = filepath.Join(dir, "gone", AppIDFile)
 	call(f, code(f))
@@ -157,6 +191,14 @@ func TestAppManifestRejectsBadConversions(t *testing.T) {
 		if _, err := f.convert(context.Background(), "c0de"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("convert(%s) = %v, want %q", body, err, want)
 		}
+	}
+	// The response is read up to a cap: an answer that is valid JSON but
+	// larger is cut off, so it does not parse, instead of being buffered
+	// whole.
+	good := `{"id":5,"pem":"` + key + `","html_url":"https://github.com/apps/x/"`
+	answer = good + `,"padding":"` + strings.Repeat("x", maxConversionBody) + `"}`
+	if _, err := f.convert(context.Background(), "c0de"); err == nil || !strings.Contains(err.Error(), "not the expected JSON") {
+		t.Errorf("convert of an oversized response = %v, want it cut off at %d bytes", err, maxConversionBody)
 	}
 	answer = `{"id":5,"pem":"` + key + `","html_url":"https://github.com/apps/x/"}`
 	if conv, err := f.convert(context.Background(), "c0de/../x"); err != nil || conv.ID != 5 || conv.HTMLURL != "https://github.com/apps/x" {

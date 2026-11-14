@@ -32,6 +32,8 @@ type manifestRun struct {
 	cancel context.CancelFunc
 	exit   chan int
 	app    *App
+	// start is the path of the page with the form, as printed.
+	start string
 }
 
 // startManifest runs the command against a fake GitHub. The fake's URL
@@ -63,7 +65,7 @@ func (m *manifestRun) wait() int {
 }
 
 var (
-	printedURL = regexp.MustCompile(`(?m)^  (http://127\.0\.0\.1:\d+)/$`)
+	printedURL = regexp.MustCompile(`(?m)^  (http://127\.0\.0\.1:\d+)(/start/[0-9a-f]{32})$`)
 	formAction = regexp.MustCompile(`<form method="post" action="([^"]+)">`)
 	formValue  = regexp.MustCompile(`<input type="hidden" name="manifest" value="([^"]+)">`)
 )
@@ -76,13 +78,14 @@ func (m *manifestRun) localURL() string {
 	if match == nil {
 		m.t.Fatalf("no URL to open in:\n%s", out)
 	}
+	m.start = match[2]
 	return match[1]
 }
 
 // form fetches the page and returns the form's target and manifest.
 func (m *manifestRun) form(base string) (action, manifest, page string) {
 	m.t.Helper()
-	resp, err := http.Get(base + "/")
+	resp, err := http.Get(base + m.start)
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -255,21 +258,38 @@ func TestAppManifestWrongState(t *testing.T) {
 	m.assertNothingWritten()
 
 	// Other requests the local server refuses.
-	for path, want := range map[string]int{"/favicon.ico": 404, "/callback/": 404, "/index.html": 404} {
+	// The page with the state exists only under the token the terminal
+	// shows: another local user who finds the port cannot fetch it.
+	for path, want := range map[string]int{
+		"/": 404, "/start/": 404, "/start": 404, "/start/" + strings.Repeat("0", 32): 404, m.start + "/": 404,
+		"/favicon.ico": 404, "/callback/": 404, "/index.html": 404,
+	} {
 		if resp, err := http.Get(base + path); err != nil || resp.StatusCode != want {
 			t.Errorf("GET %s = %v, %v; want %d", path, resp, err, want)
 		} else {
 			_ = resp.Body.Close()
 		}
 	}
-	if resp, err := http.Post(base+"/", "text/plain", strings.NewReader("x")); err != nil || resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Errorf("POST / = %v, %v", resp, err)
+	if resp, err := http.Post(base+m.start, "text/plain", strings.NewReader("x")); err != nil || resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST to the page = %v, %v", resp, err)
 	} else {
 		_ = resp.Body.Close()
 	}
+	// Only GET does anything: a HEAD (a link preview, a prefetch) of the
+	// callback, even with the right state, exchanges nothing.
+	for _, path := range []string{m.start, "/callback?state=" + state + "&code=abc"} {
+		if resp, err := http.Head(base + path); err != nil || resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") != "GET" {
+			t.Errorf("HEAD %s = %v, %v", path, resp, err)
+		} else {
+			_ = resp.Body.Close()
+		}
+	}
+	if len(m.gh.Apps()) != 0 {
+		t.Fatal("a HEAD request exchanged a code")
+	}
 	// A request that reached this server under another name (DNS
 	// rebinding) does not get the page with the state.
-	req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
+	req, _ := http.NewRequest(http.MethodGet, base+m.start, nil)
 	req.Host = "attacker.example"
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusMisdirectedRequest {
 		t.Errorf("GET / with a foreign Host = %v, %v", resp, err)

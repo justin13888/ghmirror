@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -15,14 +16,21 @@ import (
 
 // events records what fake services did, in order.
 type events struct {
-	mu   sync.Mutex
-	list []string
+	mu      sync.Mutex
+	list    []string
+	changed chan struct{}
 }
+
+func newEvents() *events { return &events{changed: make(chan struct{}, 1)} }
 
 func (e *events) add(s string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.list = append(e.list, s)
+	e.mu.Unlock()
+	select {
+	case e.changed <- struct{}{}:
+	default:
+	}
 }
 
 func (e *events) String() string {
@@ -31,12 +39,28 @@ func (e *events) String() string {
 	return strings.Join(e.list, ", ")
 }
 
+// waitFor blocks until the event has been recorded.
+func (e *events) waitFor(t *testing.T, event string) {
+	t.Helper()
+	timeout := time.After(waitTimeout)
+	for !strings.Contains(", "+e.String()+",", ", "+event+",") {
+		select {
+		case <-e.changed:
+		case <-timeout:
+			t.Fatalf("event %q never happened: %s", event, e.String())
+		}
+	}
+}
+
 // fakeService is a well-behaved service: it records its start, runs until
 // cancelled (or until fail delivers an error), and records its stop.
 type fakeService struct {
 	name     string
 	ev       *events
 	startErr error
+	// blockStart makes Start wait for its context to end and return its
+	// error, as a slow start that honours cancellation does.
+	blockStart bool
 	// fail makes Run return what is sent on it, before any cancellation.
 	fail chan error
 	// stopErr is what Run returns after cancellation.
@@ -54,8 +78,13 @@ func newFake(ev *events, name string) *fakeService {
 func (f *fakeService) service() Service {
 	return Service{
 		Name: f.name,
-		Start: func(context.Context) error {
+		Start: func(ctx context.Context) error {
 			f.ev.add("start " + f.name)
+			if f.blockStart {
+				<-ctx.Done()
+				f.ev.add("start of " + f.name + " cancelled")
+				return ctx.Err()
+			}
 			return f.startErr
 		},
 		Run: func(ctx context.Context) error {
@@ -75,24 +104,38 @@ func (f *fakeService) service() Service {
 	}
 }
 
-func runFakes(ctx context.Context, grace time.Duration, fakes ...*fakeService) error {
+// runServices is the whole lifecycle for a fixed list: start every service,
+// then wait.
+func runServices(ctx context.Context, log *slog.Logger, services []Service, grace time.Duration, after func(time.Duration) <-chan time.Time) error {
+	s := newSupervisor(ctx, log, grace, after)
+	for _, svc := range services {
+		if !s.Start(svc) { //nolint:contextcheck // the supervisor holds the context
+			break
+		}
+	}
+	s.Ready()
+	return s.Wait()
+}
+
+// never is a grace period that does not end.
+func never(time.Duration) <-chan time.Time { return nil }
+
+func runFakes(ctx context.Context, after func(time.Duration) <-chan time.Time, fakes ...*fakeService) error {
 	services := make([]Service, len(fakes))
 	for i, f := range fakes {
 		services[i] = f.service()
 	}
-	return runServices(ctx, obs.Discard(), services, grace)
+	return runServices(ctx, obs.Discard(), services, time.Minute, after)
 }
 
 func TestServicesStartInOrderAndStopInReverse(t *testing.T) {
-	ev := &events{}
+	ev := newEvents()
 	a, b, c := newFake(ev, "a"), newFake(ev, "b"), newFake(ev, "c")
 	// A service that reports the cancellation itself is clean too.
 	c.stopErr = context.Canceled
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runFakes(ctx, waitTimeout, a, b, c) }()
-	<-a.running
-	<-b.running
+	go func() { done <- runFakes(ctx, never, a, b, c) }()
 	<-c.running
 	cancel()
 	if err := <-done; err != nil {
@@ -116,10 +159,10 @@ func TestServiceFailureStopsTheRest(t *testing.T) {
 		{"cancelled on its own", context.Canceled, "b: context canceled"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ev := &events{}
+			ev := newEvents()
 			a, b, c := newFake(ev, "a"), newFake(ev, "b"), newFake(ev, "c")
 			done := make(chan error, 1)
-			go func() { done <- runFakes(context.Background(), waitTimeout, a, b, c) }()
+			go func() { done <- runFakes(context.Background(), never, a, b, c) }()
 			<-c.running
 			b.fail <- tt.err
 			err := <-done
@@ -137,10 +180,10 @@ func TestServiceFailureStopsTheRest(t *testing.T) {
 }
 
 func TestServiceStartFailureAbortsStartup(t *testing.T) {
-	ev := &events{}
+	ev := newEvents()
 	a, b, c := newFake(ev, "a"), newFake(ev, "b"), newFake(ev, "c")
 	b.startErr = errors.New("address already in use")
-	err := runFakes(context.Background(), waitTimeout, a, b, c)
+	err := runFakes(context.Background(), never, a, b, c)
 	if err == nil || err.Error() != "start b: address already in use" || !errors.Is(err, b.startErr) {
 		t.Fatalf("runServices = %v", err)
 	}
@@ -151,12 +194,12 @@ func TestServiceStartFailureAbortsStartup(t *testing.T) {
 }
 
 func TestServiceErrorDuringShutdownIsReported(t *testing.T) {
-	ev := &events{}
+	ev := newEvents()
 	a, b := newFake(ev, "a"), newFake(ev, "b")
 	a.stopErr = errors.New("flush failed")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runFakes(ctx, waitTimeout, a, b) }()
+	go func() { done <- runFakes(ctx, never, a, b) }()
 	<-b.running
 	cancel()
 	if err := <-done; err == nil || err.Error() != "a: flush failed" {
@@ -167,36 +210,48 @@ func TestServiceErrorDuringShutdownIsReported(t *testing.T) {
 	}
 }
 
-// A service that does not stop cannot hold the process: after the grace
-// period the rest are cancelled without waiting and the result is an error.
+// A service that does not stop cannot hold the process: when the grace
+// period ends the rest are cancelled without waiting and the result is an
+// error that says services are still running. The test ends the grace
+// period itself, once the well-behaved service has stopped: no real timer
+// races anything.
 func TestShutdownDeadline(t *testing.T) {
-	ev := &events{}
+	ev := newEvents()
 	a, b, c := newFake(ev, "a"), newFake(ev, "b"), newFake(ev, "c")
 	b.hang = make(chan struct{})
 	defer close(b.hang)
+	grace := make(chan time.Time)
+	var asked time.Duration
+	after := func(d time.Duration) <-chan time.Time {
+		asked = d
+		return grace
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runFakes(ctx, 20*time.Millisecond, a, b, c) }()
+	go func() { done <- runFakes(ctx, after, a, b, c) }()
 	<-c.running
 	cancel()
-	var err error
+	ev.waitFor(t, "stop c") // c stopped in time; b is now being waited for
 	select {
-	case err = <-done:
-	case <-time.After(waitTimeout):
-		t.Fatal("runServices waited for a service that ignores its cancellation")
+	case err := <-done:
+		t.Fatalf("runServices returned %v while a service was still inside its grace period", err)
+	case grace <- time.Now():
 	}
-	if err == nil || !strings.Contains(err.Error(), "b did not stop within 20ms") {
+	err := <-done
+	if err == nil || !strings.Contains(err.Error(), "b did not stop within 1m0s") || !errors.Is(err, errStillRunning) {
 		t.Fatalf("runServices = %v", err)
 	}
-	if got := ev.String(); !strings.HasPrefix(got, "start a, start b, start c, stop c") {
-		t.Fatalf("events: %s", got)
+	if asked != time.Minute {
+		t.Fatalf("the grace timer was armed for %v", asked)
 	}
+	// a was cancelled, not waited for.
+	ev.waitFor(t, "stop a")
 }
 
 // A signal that arrives during startup stops the startup: what has started
 // is stopped, what has not is never started.
 func TestShutdownRequestedWhileStarting(t *testing.T) {
-	ev := &events{}
+	ev := newEvents()
 	a, b := newFake(ev, "a"), newFake(ev, "b")
 	ctx, cancel := context.WithCancel(context.Background())
 	first := a.service()
@@ -205,23 +260,63 @@ func TestShutdownRequestedWhileStarting(t *testing.T) {
 		cancel()
 		return start(ctx)
 	}
-	if err := runServices(ctx, obs.Discard(), []Service{first, b.service()}, waitTimeout); err != nil {
+	if err := runServices(ctx, obs.Discard(), []Service{first, b.service()}, time.Minute, never); err != nil {
 		t.Fatalf("runServices = %v", err)
 	}
 	if got, want := ev.String(), "start a, stop a"; got != want {
 		t.Fatalf("events:\n got %s\nwant %s", got, want)
 	}
 	// Nothing to run at all is a clean, immediate stop once asked.
-	if err := runServices(ctx, obs.Discard(), nil, waitTimeout); err != nil {
+	if err := runServices(ctx, obs.Discard(), nil, time.Minute, nil); err != nil {
 		t.Fatalf("runServices without services = %v", err)
+	}
+}
+
+// Start gets a context the first signal cancels, so a slow start (a long
+// recovery, a listener that waits) is abandoned instead of sitting out the
+// signal. An interrupted start is a clean stop, not a failure.
+func TestSignalCancelsAStartInProgress(t *testing.T) {
+	ev := newEvents()
+	a, b, c := newFake(ev, "a"), newFake(ev, "b"), newFake(ev, "c")
+	b.blockStart = true
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runFakes(ctx, never, a, b, c) }()
+	ev.waitFor(t, "start b")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("runServices = %v", err)
+	}
+	if got, want := ev.String(), "start a, start b, start of b cancelled, stop a"; got != want {
+		t.Fatalf("events:\n got %s\nwant %s", got, want)
+	}
+}
+
+// A service that dies while a later one is still starting aborts that
+// start, and is reported as the cause.
+func TestServiceDyingAbortsAStartInProgress(t *testing.T) {
+	ev := newEvents()
+	a, b, c := newFake(ev, "a"), newFake(ev, "b"), newFake(ev, "c")
+	b.blockStart = true
+	done := make(chan error, 1)
+	go func() { done <- runFakes(context.Background(), never, a, b, c) }()
+	ev.waitFor(t, "start b")
+	boom := errors.New("listener closed")
+	a.fail <- boom
+	err := <-done
+	if err == nil || err.Error() != "a: listener closed" || !errors.Is(err, boom) {
+		t.Fatalf("runServices = %v", err)
+	}
+	if got, want := ev.String(), "start a, start b, exit a, start of b cancelled"; got != want {
+		t.Fatalf("events:\n got %s\nwant %s", got, want)
 	}
 }
 
 // A service without Run is a wiring mistake, reported instead of panicking.
 func TestServiceWithoutRun(t *testing.T) {
-	ev := &events{}
+	ev := newEvents()
 	a := newFake(ev, "a")
-	err := runServices(context.Background(), obs.Discard(), []Service{a.service(), {Name: "half-wired"}}, waitTimeout)
+	err := runServices(context.Background(), obs.Discard(), []Service{a.service(), {Name: "half-wired"}}, time.Minute, never)
 	if err == nil || !strings.Contains(err.Error(), "start half-wired: the service has no Run function") {
 		t.Fatalf("runServices = %v", err)
 	}

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/version"
 )
 
@@ -52,6 +53,18 @@ type App struct {
 	isTerminal func(io.Writer) bool
 	// shutdownTimeout bounds the graceful shutdown of `serve`.
 	shutdownTimeout time.Duration
+	// after is time.After; every wait of `serve` goes through it.
+	after func(time.Duration) <-chan time.Time
+	// lockWait, lockPoll and lockRetry time the writer lock: how long
+	// `serve` waits for it at startup, how often it tries meanwhile, and
+	// how often a read-only process looks again.
+	lockWait, lockPoll, lockRetry time.Duration
+	// setupTracing builds the tracer provider; traceTimeout bounds its
+	// final flush.
+	setupTracing func(context.Context, string) (*obs.Tracing, error)
+	traceTimeout time.Duration
+	// beforeRecovery, when set, runs just before startup recovery.
+	beforeRecovery func(*Components)
 	// manifestTimeout bounds the wait for the browser in `app-manifest`.
 	manifestTimeout time.Duration
 	// httpClient talks to GitHub in `app-manifest`.
@@ -77,6 +90,12 @@ func newApp(args []string, stdin io.Reader, stdout, stderr io.Writer, environ []
 		wireChecks:      wireChecks,
 		isTerminal:      isTerminal,
 		shutdownTimeout: defaultShutdownTimeout,
+		after:           time.After,
+		lockWait:        defaultLockWait,
+		lockPoll:        defaultLockPoll,
+		lockRetry:       defaultLockRetry,
+		setupTracing:    obs.SetupTracing,
+		traceTimeout:    defaultTraceTimeout,
 		manifestTimeout: defaultManifestTimeout,
 		httpClient:      &http.Client{Timeout: 30 * time.Second},
 	}

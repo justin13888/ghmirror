@@ -32,6 +32,7 @@ type fixture struct {
 	clock   *clock.Fake
 	git     *gitx.Runner
 	state   *state.Store
+	lock    *datadir.Lock
 	up      *fakeupstream.Repo
 	repo    *mirror.Repo
 	creds   *gitx.Credentials
@@ -57,7 +58,12 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = lock.Release() })
+	f.lock = lock
+	t.Cleanup(func() {
+		if lock.Held() {
+			_ = lock.Release()
+		}
+	})
 	if f.state, err = state.Open(ctx, layout.StateDB); err != nil {
 		t.Fatal(err)
 	}

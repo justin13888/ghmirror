@@ -114,14 +114,24 @@ func (l *logs) waitFor(t *testing.T, msg string) map[string]any {
 	}
 }
 
-// The real binary: `serve` comes up on an empty data directory with
-// ephemeral ports, answers on the ops port, and exits 0 on SIGTERM. The App
-// and OIDC settings are dummies; nothing external is contacted.
-func TestServeOpsEndpointsAndCleanShutdown(t *testing.T) {
-	bin := build(t)
-	data := t.TempDir()
-	cmd := exec.Command(bin) // no subcommand: serve
-	cmd.Env = []string{
+// served is one `ghmirror serve` child process.
+type served struct {
+	cmd    *exec.Cmd
+	logs   *logs
+	stdout *bytes.Buffer
+	// exited receives the result of Wait.
+	exited chan error
+	// addr is the bound address of the ops port.
+	addr string
+}
+
+// serve starts the real binary on a data directory with ephemeral ports and
+// waits until every service has started. The App and OIDC settings are
+// dummies; nothing external is contacted.
+func serve(t *testing.T, data string) *served {
+	t.Helper()
+	p := &served{cmd: exec.Command(build(t)), stdout: &bytes.Buffer{}, exited: make(chan error, 1)} // no subcommand: serve
+	p.cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
 		"GHM_APP_ID=1",
 		"GHM_APP_KEY_FILE=/nonexistent/app.pem",
@@ -132,29 +142,36 @@ func TestServeOpsEndpointsAndCleanShutdown(t *testing.T) {
 		"GHM_HTTP_ADDR=127.0.0.1:0",
 		"GHM_OPS_ADDR=127.0.0.1:0",
 	}
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	stderr, err := cmd.StderrPipe()
+	p.cmd.Stdout = p.stdout
+	stderr, err := p.cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan error, 1)
-	l := &logs{changed: make(chan struct{}, 1)}
+	p.logs = &logs{changed: make(chan struct{}, 1)}
 	go func() {
-		l.collect(stderr) // until the child closes stderr by exiting
-		exited <- cmd.Wait()
+		p.logs.collect(stderr) // until the child closes stderr by exiting
+		p.exited <- p.cmd.Wait()
 	}()
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	t.Cleanup(func() { _ = p.cmd.Process.Kill() })
 
-	addr, _ := l.waitFor(t, "ops server listening")["addr"].(string)
-	if addr == "" {
-		t.Fatalf("the listening record has no addr:\n%s", l.String())
+	p.addr, _ = p.logs.waitFor(t, "ops server listening")["addr"].(string)
+	if p.addr == "" {
+		t.Fatalf("the listening record has no addr:\n%s", p.logs.String())
 	}
-	l.waitFor(t, "all services started")
-	base := "http://" + addr
+	p.logs.waitFor(t, "all services started")
+	return p
+}
+
+// The real binary: `serve` comes up on an empty data directory, answers on
+// the ops port, and exits 0 on SIGTERM.
+func TestServeOpsEndpointsAndCleanShutdown(t *testing.T) {
+	data := t.TempDir()
+	p := serve(t, data)
+	cmd, l, exited, stdout := p.cmd, p.logs, p.exited, p.stdout
+	base := "http://" + p.addr
 
 	// The listener is bound before the record is logged, so the first
 	// request already succeeds; the deadline only guards against a hang.
