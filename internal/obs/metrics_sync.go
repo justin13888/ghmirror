@@ -29,6 +29,8 @@ type SyncMetrics struct {
 	// DiskFree and DiskTotal describe the data volume (retention).
 	DiskFree  prometheus.Gauge
 	DiskTotal prometheus.Gauge
+	// DiskProbeErrors counts failed measurements of the volume (retention).
+	DiskProbeErrors prometheus.Counter
 	// RetentionPasses counts retention passes by outcome (retention).
 	RetentionPasses *prometheus.CounterVec
 	// RemovedRepos counts repositories removed past the window (retention).
@@ -58,11 +60,13 @@ func (m *Metrics) registerSync() {
 	m.Repos = m.gaugeVec("ghmirror_repos",
 		"Repositories by status (pending, ok, failing, orphaned, suspended, skipped, expired).", "status")
 	m.Paused = m.gaugeVec("ghmirror_sync_paused",
-		"Whether syncing is paused (1) for the reason (disk, rate_limit).", "reason")
+		"Whether syncing is paused (1) for the reason (disk, disk_unknown, rate_limit).", "reason")
 	m.DiskFree = m.gauge("ghmirror_disk_free_bytes",
 		"Free bytes on the data volume, as the disk guard last measured them.")
 	m.DiskTotal = m.gauge("ghmirror_disk_total_bytes",
 		"Capacity of the data volume in bytes, as the disk guard last measured it.")
+	m.DiskProbeErrors = m.counter("ghmirror_disk_probe_errors_total",
+		"Failed attempts of the disk guard to measure the data volume.")
 	m.RetentionPasses = m.counterVec("ghmirror_retention_passes_total",
 		"Retention passes by outcome (ok, error).", "outcome")
 	m.RemovedRepos = m.counter("ghmirror_retention_removed_repos_total",

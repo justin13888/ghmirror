@@ -18,25 +18,34 @@ import (
 // logins cannot start with a hyphen, so it cannot collide with a real one.
 const unlistedOwner = "-unlisted-"
 
-// listing is one complete answer to "what can the App read right now".
+// listing is what one discovery learned.
 type listing struct {
+	// repos are the repositories of every installation whose listing was
+	// complete.
 	repos map[int64]state.Discovered
 	// suspended holds the installations that are suspended; their
 	// repositories cannot be listed and are neither present nor missing.
 	suspended map[int64]bool
+	// incomplete is true when some installation's listing failed: what is
+	// absent from repos may simply be in the listing that is missing.
+	incomplete bool
 }
 
-// discover lists every installation and its repositories and, only when
-// all of it arrived complete, reconciles the state DB with it. Any failed,
-// partial or inconsistent listing returns an error and changes nothing:
-// what one installation's listing does not show may have moved to the
-// installation whose listing failed.
+// discover lists every installation and its repositories and reconciles
+// the state DB with what arrived. What a complete listing shows (new
+// repositories, renames, transfers, reappearances) is applied installation
+// by installation, so one failing installation does not keep the others'
+// new repositories from being mirrored. What a listing does not show counts
+// only when every listing was complete: a repository absent from one may
+// have moved to the installation whose listing failed. The error names
+// every listing that failed; a failed installations listing changes nothing.
 func (s *Scheduler) discover(ctx context.Context, log *slog.Logger) error {
 	insts, err := s.gh.Installations(ctx)
 	if err != nil {
 		return err
 	}
 	l := listing{repos: map[int64]state.Discovered{}, suspended: map[int64]bool{}}
+	var errs []error
 	for _, inst := range insts {
 		if inst.Suspended() {
 			l.suspended[inst.ID] = true
@@ -44,7 +53,14 @@ func (s *Scheduler) discover(ctx context.Context, log *slog.Logger) error {
 		}
 		repos, err := s.gh.Repositories(ctx, inst.ID)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			l.incomplete = true
+			errs = append(errs, err)
+			log.WarnContext(ctx, "discovery: cannot list an installation's repositories",
+				"installation_id", inst.ID, "account", inst.Account, "error", err.Error())
+			continue
 		}
 		for _, r := range repos {
 			l.repos[r.ID] = state.Discovered{
@@ -53,11 +69,12 @@ func (s *Scheduler) discover(ctx context.Context, log *slog.Logger) error {
 			}
 		}
 	}
-	return s.reconcile(ctx, log, l)
+	errs = append(errs, s.reconcile(ctx, log, l))
+	return errors.Join(errs...)
 }
 
-// reconcile applies a complete listing. A repository it cannot update is
-// logged and reported, and does not stop the others.
+// reconcile applies a listing. A repository it cannot update is logged and
+// reported, and does not stop the others.
 func (s *Scheduler) reconcile(ctx context.Context, log *slog.Logger, l listing) error {
 	all, err := s.state.ListRepos(ctx, state.ListFilter{})
 	if err != nil {
@@ -83,11 +100,15 @@ func (s *Scheduler) reconcile(ctx context.Context, log *slog.Logger, l listing) 
 			fail(id, err)
 		}
 	}
+	if l.incomplete {
+		return errors.Join(errs...)
+	}
+	// Everything below draws a conclusion from absence.
 	for _, row := range all {
 		if _, listed := l.repos[row.ID]; listed {
 			continue
 		}
-		if err := s.absent(ctx, log, row, l.suspended[row.InstallationID]); err != nil {
+		if err := s.absent(ctx, log, row, l); err != nil {
 			fail(row.ID, err)
 		}
 	}
@@ -147,15 +168,15 @@ func (s *Scheduler) present(ctx context.Context, log *slog.Logger, d state.Disco
 	return nil
 }
 
-// absent handles a repository of the state DB the complete listing does
-// not name.
-func (s *Scheduler) absent(ctx context.Context, log *slog.Logger, row state.Repo, suspended bool) error {
+// absent handles a repository of the state DB that no listing names, when
+// every listing was complete.
+func (s *Scheduler) absent(ctx context.Context, log *slog.Logger, row state.Repo, l listing) error {
 	now := s.clock.Now()
 	log = log.With("repo_id", row.ID)
 	switch {
 	case row.Status == state.StatusExpired || row.Status == state.StatusOrphaned || row.Status == state.StatusSkipped:
 		return nil // already on the retention clock, or gone
-	case suspended:
+	case l.suspended[row.InstallationID]:
 		// Its installation is suspended: GitHub does not list it, which
 		// says nothing about whether it still exists.
 		if row.Status == state.StatusSuspended {
@@ -163,6 +184,11 @@ func (s *Scheduler) absent(ctx context.Context, log *slog.Logger, row state.Repo
 		}
 		log.WarnContext(ctx, "installation suspended: repository is not synced", "name", row.FullName)
 		return s.state.SetStatus(ctx, row.ID, state.StatusSuspended, now)
+	case row.InstallationID <= 0 && len(l.suspended) > 0:
+		// A directory adopted after the state DB was lost, whose
+		// installation is unknown: it may belong to a suspended one, so it
+		// is held, not counted, until every installation can be listed.
+		return nil
 	}
 	missing, err := s.state.IncrementMissing(ctx, row.ID)
 	if err != nil {
@@ -200,10 +226,13 @@ func (s *Scheduler) adopt(ctx context.Context, log *slog.Logger, l listing, rows
 			errs = append(errs, fmt.Errorf("repository %d: %w", id, err))
 			continue
 		}
-		// This listing is the first one it is missing from.
-		if _, err := s.state.IncrementMissing(ctx, id); err != nil {
-			errs = append(errs, fmt.Errorf("repository %d: %w", id, err))
-			continue
+		// This listing is the first one it is missing from, unless a
+		// suspended installation may be hiding it (see absent).
+		if len(l.suspended) == 0 {
+			if _, err := s.state.IncrementMissing(ctx, id); err != nil {
+				errs = append(errs, fmt.Errorf("repository %d: %w", id, err))
+				continue
+			}
 		}
 		log.WarnContext(ctx, "adopted a repository directory that no listing names", "repo_id", id)
 	}

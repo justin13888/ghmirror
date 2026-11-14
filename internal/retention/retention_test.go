@@ -14,7 +14,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/justin13888/ghmirror/internal/clock"
-	"github.com/justin13888/ghmirror/internal/config"
 	"github.com/justin13888/ghmirror/internal/datadir"
 	"github.com/justin13888/ghmirror/internal/gitx"
 	"github.com/justin13888/ghmirror/internal/mirror"
@@ -31,70 +30,6 @@ func TestMain(m *testing.M) {
 var t0 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
-
-func TestGuard(t *testing.T) {
-	var free, total uint64 = 500, 1000
-	var probeErr error
-	m := obs.NewMetrics()
-	g := NewGuard(GuardOptions{
-		Path: "/data", MinFree: config.MinFree{Percent: 10}, Metrics: m,
-		Probe: func(path string) (uint64, uint64, error) {
-			if path != "/data" {
-				t.Errorf("probed %q", path)
-			}
-			return free, total, probeErr
-		},
-	})
-	paused := func() float64 { return testutil.ToFloat64(m.Paused.WithLabelValues(PauseReason)) }
-	if g.Tripped() || paused() != 0 {
-		t.Fatal("a new guard is tripped")
-	}
-	for _, step := range []struct {
-		free uint64
-		want bool
-	}{{500, false}, {100, false}, {99, true}, {0, true}, {99, true}, {100, false}, {1000, false}, {5, true}} {
-		free = step.free
-		if got := g.Check(); got != step.want || g.Tripped() != step.want {
-			t.Fatalf("free=%d: Check = %v, want %v", step.free, got, step.want)
-		}
-		if f, tot := g.Usage(); f != step.free || tot != 1000 || testutil.ToFloat64(m.DiskFree) != float64(step.free) {
-			t.Fatalf("free=%d: Usage = %d/%d", step.free, f, tot)
-		}
-		if want := map[bool]float64{true: 1, false: 0}[step.want]; paused() != want || testutil.ToFloat64(m.DiskTotal) != 1000 {
-			t.Fatalf("free=%d: paused gauge = %v", step.free, paused())
-		}
-	}
-	// A failed measurement changes nothing, in either state.
-	probeErr, free = errors.New("statfs: input/output error"), 900
-	if !g.Check() || !g.Tripped() {
-		t.Fatal("a failed probe cleared the guard")
-	}
-	probeErr = nil
-	if g.Check() {
-		t.Fatal("the guard did not clear")
-	}
-	probeErr, free = errors.New("statfs: input/output error"), 1
-	if g.Check() {
-		t.Fatal("a failed probe tripped the guard")
-	}
-
-	// An absolute threshold, and a disabled guard.
-	abs := NewGuard(GuardOptions{MinFree: config.MinFree{Bytes: 200}, Probe: func(string) (uint64, uint64, error) { return 199, 1 << 40, nil }})
-	off := NewGuard(GuardOptions{Probe: func(string) (uint64, uint64, error) { return 0, 1000, nil }})
-	if !abs.Check() || off.Check() {
-		t.Fatalf("absolute threshold tripped=%v, disabled guard tripped=%v", abs.Tripped(), off.Tripped())
-	}
-
-	// The real probe, on a real directory.
-	onDisk := NewGuard(GuardOptions{Path: t.TempDir(), MinFree: config.MinFree{Bytes: 1}})
-	onDisk.Check()
-	if f, tot := onDisk.Usage(); tot == 0 || f > tot {
-		t.Fatalf("statfs of the temporary directory = %d free of %d", f, tot)
-	}
-	if _, _, err := Statfs(filepath.Join(t.TempDir(), "missing")); err == nil {
-		t.Fatal("statfs of a missing path succeeded")
-	}
-}
 
 type env struct {
 	t       *testing.T

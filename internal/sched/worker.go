@@ -70,7 +70,7 @@ func (s *Scheduler) syncRepo(ctx context.Context, c *cycle, id int64) string {
 func (s *Scheduler) syncOnce(ctx context.Context, log *slog.Logger, id int64) (repoll bool, outcome string) {
 	// The cycle checked both before dispatch; the repository may have
 	// waited for a worker since.
-	if s.guard.Check() || !s.gh.PausedUntil().IsZero() {
+	if s.guard.Recheck() || !s.gh.PausedUntil().IsZero() {
 		return false, outcomeSkipped
 	}
 	row, err := s.state.GetRepo(ctx, id)
@@ -122,13 +122,15 @@ func (s *Scheduler) syncOnce(ctx context.Context, log *slog.Logger, id int64) (r
 // or expire early, and that must not count as a failed sync. The token last
 // used is returned so that it can be scrubbed from the error.
 func (s *Scheduler) fetch(ctx context.Context, row state.Repo) (*mirror.Repo, mirror.SyncResult, string, error) {
-	m, err := s.mirrors.Init(ctx, row.ID)
-	if err != nil {
-		return nil, mirror.SyncResult{}, "", err
-	}
+	// The token first: a first sync that cannot get one must not leave an
+	// empty repository behind.
 	creds, err := s.gh.Credentials(ctx, row.InstallationID)
 	if err != nil {
 		return nil, mirror.SyncResult{}, "", fmt.Errorf("%w: %w", errNoCredentials, err)
+	}
+	m, err := s.mirrors.Init(ctx, row.ID)
+	if err != nil {
+		return nil, mirror.SyncResult{}, "", err
 	}
 	url := s.gh.RemoteURL(row.FullName)
 	res, err := m.Sync(ctx, url, creds)
@@ -155,6 +157,10 @@ func scrub(text, token string) string {
 // most once a day per repository. The time is kept in memory: a restart
 // costs at most one extra, non-deleting maintenance run each.
 func (s *Scheduler) maintain(ctx context.Context, log *slog.Logger, m *mirror.Repo) {
+	// The disk may have filled up during the fetch; a repack needs room.
+	if s.guard.Recheck() {
+		return
+	}
 	now := s.clock.Now()
 	s.mu.Lock()
 	last, done := s.maintained[m.ID()]
@@ -163,7 +169,7 @@ func (s *Scheduler) maintain(ctx context.Context, log *slog.Logger, m *mirror.Re
 		s.maintained[m.ID()] = now
 	}
 	s.mu.Unlock()
-	if !due || s.guard.Tripped() {
+	if !due {
 		return
 	}
 	if err := m.Maintain(ctx); err != nil && ctx.Err() == nil {

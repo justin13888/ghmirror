@@ -19,6 +19,10 @@ import (
 // guard is tripped.
 const PauseReason = "disk"
 
+// PauseUnknown is the reason while the guard is tripped because the volume
+// could not be measured even once.
+const PauseUnknown = "disk_unknown"
+
 // Probe measures the volume holding path: bytes available to this process
 // and bytes in total.
 type Probe func(path string) (free, total uint64, err error)
@@ -58,8 +62,12 @@ type Guard struct {
 
 	mu      sync.Mutex
 	tripped bool
-	free    uint64
-	total   uint64
+	// measured is true once a measurement has succeeded; unknown is true
+	// while the guard is tripped only because none ever has.
+	measured bool
+	unknown  bool
+	free     uint64
+	total    uint64
 }
 
 // NewGuard returns a guard that has not measured anything yet and is not
@@ -76,45 +84,81 @@ func NewGuard(opts GuardOptions) *Guard {
 		g.metrics = obs.NewMetrics()
 	}
 	g.metrics.Paused.WithLabelValues(PauseReason).Set(0)
+	g.metrics.Paused.WithLabelValues(PauseUnknown).Set(0)
 	return g
 }
 
-// Check measures the volume and reports whether the guard is tripped. When
-// the measurement fails the previous answer stands: a statfs error is no
-// evidence that space ran out or came back.
-func (g *Guard) Check() bool {
+// Check measures the volume, reports whether the guard is tripped, and
+// logs a failed measurement. The scheduler calls it once per cycle.
+//
+// When the measurement fails the previous answer stands: a statfs error is
+// no evidence that space ran out or came back. When there is no previous
+// answer (the very first measurement failed) an enabled guard is tripped,
+// with PauseUnknown as the reason: a backup tool that cannot tell how full
+// its disk is must not fill it.
+func (g *Guard) Check() bool { return g.measure(true) }
+
+// Recheck is Check without the log line for a failed measurement (the
+// metric still counts it): the workers call it before every fetch.
+func (g *Guard) Recheck() bool { return g.measure(false) }
+
+func (g *Guard) measure(logFailure bool) bool {
 	free, total, err := g.probe(g.path)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err != nil {
-		g.log.Warn("disk guard: cannot measure the data volume", "error", err.Error())
+		g.metrics.DiskProbeErrors.Inc()
+		if logFailure {
+			g.log.Warn("disk guard: cannot measure the data volume", "error", err.Error(), "measured_before", g.measured)
+		}
+		if !g.measured && g.minFree != (config.MinFree{}) {
+			g.tripped, g.unknown = true, true
+			g.metrics.Paused.WithLabelValues(PauseUnknown).Set(1)
+		}
 		return g.tripped
 	}
 	g.free, g.total = free, total
 	g.metrics.DiskFree.Set(float64(free))
 	g.metrics.DiskTotal.Set(float64(total))
 	tripped := g.minFree.Below(free, total)
-	if tripped != g.tripped {
+	if tripped != g.tripped || g.unknown {
 		if tripped {
 			g.log.Warn("disk guard tripped: fetching and maintenance are paused", "free_bytes", free, "total_bytes", total)
 		} else {
 			g.log.Info("disk guard cleared: fetching resumes", "free_bytes", free, "total_bytes", total)
 		}
 	}
-	g.tripped = tripped
+	g.tripped, g.measured, g.unknown = tripped, true, false
 	paused := 0.0
 	if tripped {
 		paused = 1
 	}
 	g.metrics.Paused.WithLabelValues(PauseReason).Set(paused)
+	g.metrics.Paused.WithLabelValues(PauseUnknown).Set(0)
 	return tripped
 }
 
-// Tripped returns the answer of the last Check without measuring again.
+// Tripped returns the answer of the last measurement without measuring
+// again.
 func (g *Guard) Tripped() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.tripped
+}
+
+// Reason returns why the guard is tripped: PauseReason when the volume is
+// below the threshold, PauseUnknown when it could never be measured, ""
+// when the guard is not tripped.
+func (g *Guard) Reason() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case !g.tripped:
+		return ""
+	case g.unknown:
+		return PauseUnknown
+	}
+	return PauseReason
 }
 
 // Usage returns the last measurement.

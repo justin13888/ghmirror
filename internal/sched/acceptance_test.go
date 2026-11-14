@@ -75,6 +75,24 @@ func TestAcceptance_FilterNeverClones(t *testing.T) {
 	if e.upstreamHits("acme/app") != hits || e.upstreamHits("acme/secret-app") != 0 {
 		t.Fatal("a filtered repository was fetched")
 	}
+
+	// A skipped repository that leaves the listing stays what it is: it is
+	// not counted as missing and its retention clock is not restarted.
+	before := e.row(10)
+	e.gh.RemoveRepo(10)
+	e.gh.RemoveRepo(12)
+	for range OrphanAfter + 2 {
+		e.healthy()
+	}
+	for _, id := range []int64{10, 12} {
+		row := e.row(id)
+		if row.Status != state.StatusSkipped || row.MissingCount != 0 {
+			t.Errorf("skipped repository %d after leaving the listing = %+v", id, row)
+		}
+	}
+	if got := e.row(10); !got.OrphanedAt.Equal(before.OrphanedAt) || !e.hasDir(10) {
+		t.Fatalf("retention clock of the filtered repository moved: %+v", got)
+	}
 }
 
 // Below min_free nothing is fetched or maintained, the mirrors stay
@@ -239,7 +257,10 @@ func TestAcceptance_ApiFailureNoOrphan(t *testing.T) {
 		"garbage":                 {Endpoint: fakegithub.Repositories, Garbage: true},
 		"rate limit retry-after":  {Endpoint: fakegithub.Repositories, Page: 2, Status: 429, Header: limited},
 		"rate limit exhausted":    {Endpoint: fakegithub.Installations, Status: 403, Header: exhausted},
-		"rate limit without hint": {Endpoint: fakegithub.Repositories, Status: 403},
+		"rate limit without hint": {Endpoint: fakegithub.Repositories, Status: 429},
+		"403 that is no limit":    {Endpoint: fakegithub.Repositories, Status: 403},
+		"app count mismatch":      {Endpoint: fakegithub.App, TotalCountDelta: 1},
+		"app 500":                 {Endpoint: fakegithub.App, Status: 500},
 	}
 	for name, fault := range cases {
 		t.Run(name, func(t *testing.T) {

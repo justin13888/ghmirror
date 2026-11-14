@@ -9,12 +9,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/justin13888/ghmirror/internal/retention"
+	"github.com/justin13888/ghmirror/internal/state"
 )
 
 // CycleResult reports what one cycle did.
@@ -64,7 +68,7 @@ func (c *cycle) count(outcome string) {
 }
 
 // begin does the part of a cycle that must not overlap with another
-// cycle's: the disk guard, starting retention, discovery and dispatch. It
+// cycle's: the disk guard, discovery, starting retention and dispatch. It
 // does not wait for the work it starts.
 func (s *Scheduler) begin(parent context.Context) (context.Context, *cycle) {
 	s.mu.Lock()
@@ -76,17 +80,19 @@ func (s *Scheduler) begin(parent context.Context) (context.Context, *cycle) {
 	ctx, span := s.tracer.Start(parent, "sync cycle", trace.WithAttributes(attribute.String("cycle.id", c.id)))
 	c.span = span
 
-	tripped := s.guard.Check()
-	s.retain(ctx, c, tripped)
-	if c.paused, _ = s.paused(tripped); c.paused != "" {
+	s.guard.Check()
+	if c.paused, _ = s.paused(""); c.paused != "" {
+		// The global rate-limit pause: not even discovery may ask.
 		c.log.WarnContext(ctx, "cycle paused: nothing is fetched", "reason", c.paused)
 		return ctx, c
 	}
+	// Discovery runs with a full disk too: it writes a few rows, and it is
+	// what tells retention that the clock can be trusted.
 	c.discoveryErr = s.discover(ctx, c.log)
 	s.noteDiscovery(ctx, c)
-	// Discovery may have run into the rate limit; the pause covers git
-	// fetches too.
-	if c.paused, _ = s.paused(false); c.paused != "" {
+	s.retain(ctx, c)
+	// Discovery may have run into the global rate limit.
+	if c.paused, _ = s.paused(s.guard.Reason()); c.paused != "" {
 		c.log.WarnContext(ctx, "cycle paused: nothing is fetched", "reason", c.paused)
 		return ctx, c
 	}
@@ -105,7 +111,7 @@ func (s *Scheduler) noteDiscovery(ctx context.Context, c *cycle) {
 	if c.discoveryErr != nil {
 		s.metrics.Discovery.WithLabelValues("incomplete").Inc()
 		s.status.DiscoveryError = c.discoveryErr.Error()
-		c.log.WarnContext(ctx, "discovery incomplete: repository states are left as they are", "error", c.discoveryErr.Error())
+		c.log.WarnContext(ctx, "discovery incomplete: nothing is counted as missing", "error", c.discoveryErr.Error())
 		return
 	}
 	s.metrics.Discovery.WithLabelValues("complete").Inc()
@@ -113,27 +119,49 @@ func (s *Scheduler) noteDiscovery(ctx context.Context, c *cycle) {
 	s.status.LastDiscoveryAt = s.clock.Now()
 }
 
+// clockTrusted reports whether a complete discovery succeeded recently on
+// the current clock. GitHub accepting the App JWT bounds the clock's error
+// to minutes, and that is the evidence retention needs before it deletes
+// anything by age: a clock that jumped years ahead while GitHub was
+// unreachable must expire nothing.
+func (s *Scheduler) clockTrusted() bool {
+	s.mu.Lock()
+	last := s.status.LastDiscoveryAt
+	s.mu.Unlock()
+	now := s.clock.Now()
+	return !last.IsZero() && !now.Before(last) && now.Sub(last) <= max(2*s.poll, discoveryFreshness)
+}
+
 // retain starts the retention pass when one is due, or at once when the
 // disk guard has just tripped: expiring history is how space comes back.
-// Removing expired repositories happens here, before discovery, so that the
-// two never disagree about a repository; expiring archives runs in the
-// background, because it waits for each repository's mutex.
-func (s *Scheduler) retain(ctx context.Context, c *cycle, tripped bool) {
+// It runs right after discovery, so a repository that has just reappeared
+// is no longer an orphan when expired ones are removed; expiring archives
+// runs in the background, because it waits for each repository's mutex.
+// Nothing is deleted unless the clock is trusted (clockTrusted).
+func (s *Scheduler) retain(ctx context.Context, c *cycle) {
+	tripped := s.guard.Reason() == retention.PauseReason
 	s.mu.Lock()
 	if s.retaining {
 		s.mu.Unlock()
 		return
 	}
 	newlyTripped := tripped && !s.wasTripped
-	s.wasTripped = tripped
 	s.mu.Unlock()
 	due, err := s.pass.Due(ctx)
 	if err != nil {
 		c.log.ErrorContext(ctx, "cannot tell whether retention is due", "error", err.Error())
 	}
 	if !due && !newlyTripped {
+		s.setWasTripped(tripped)
 		return
 	}
+	if !s.clockTrusted() {
+		// wasTripped stays as it was: the pass a trip asks for is still
+		// owed when discovery succeeds.
+		c.log.WarnContext(ctx, "retention postponed: no recent complete discovery vouches for the clock")
+		return
+	}
+	s.setWasTripped(tripped)
 	if _, err := s.pass.RemoveExpired(ctx); err != nil {
 		c.log.ErrorContext(ctx, "retention: removing expired repositories failed", "error", err.Error())
 	}
@@ -154,21 +182,35 @@ func (s *Scheduler) retain(ctx context.Context, c *cycle, tripped bool) {
 	})
 }
 
+func (s *Scheduler) setWasTripped(tripped bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wasTripped = tripped
+}
+
 // dispatch hands every due repository that is not already queued or
-// syncing to the workers.
+// syncing to the workers, those never synced first, then the longest
+// waiting. A repository keeps being fetched until it is actually orphaned:
+// being absent from a listing or two changes nothing.
 func (s *Scheduler) dispatch(ctx context.Context, c *cycle) {
-	due, err := s.state.DueRepos(ctx, s.clock.Now())
+	rows, err := s.state.ListRepos(ctx, state.ListFilter{
+		Statuses: []state.Status{state.StatusPending, state.StatusOK, state.StatusFailing},
+	})
 	if err != nil {
 		c.log.ErrorContext(ctx, "cannot list due repositories", "error", err.Error())
 		return
 	}
-	for _, r := range due {
+	now := s.clock.Now()
+	sort.SliceStable(rows, func(i, j int) bool {
+		if !rows[i].LastSyncAt.Equal(rows[j].LastSyncAt) {
+			return rows[i].LastSyncAt.Before(rows[j].LastSyncAt)
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	for _, r := range rows {
 		// Installation 0 marks a directory adopted from disk that no
-		// listing has named yet: there is nowhere to fetch it from. A
-		// repository the last complete listing did not name is on its way
-		// to being orphaned, or back: fetching it would fail, and each
-		// failure would cost a new token.
-		if r.InstallationID <= 0 || r.MissingCount > 0 || !s.claim(r.ID) {
+		// listing has named yet: there is nowhere to fetch it from.
+		if r.InstallationID <= 0 || !due(r, now) || !s.claim(r.ID) {
 			continue
 		}
 		c.dispatched++
@@ -179,6 +221,14 @@ func (s *Scheduler) dispatch(ctx context.Context, c *cycle) {
 			s.job(ctx, c, r.ID)
 		})
 	}
+}
+
+// due reports whether a repository's next attempt has come. An attempt
+// scheduled further ahead than any backoff can reach was scheduled by a
+// clock that has since been set back; waiting for it could take years.
+func due(r state.Repo, now time.Time) bool {
+	next := r.NextAttemptAt
+	return next.IsZero() || !next.After(now) || next.After(now.Add(MaxBackoff))
 }
 
 func (s *Scheduler) claim(id int64) bool {

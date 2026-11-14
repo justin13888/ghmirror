@@ -16,6 +16,9 @@ type Fault struct {
 	Endpoint string
 	// Page restricts the fault to one page of a listing; 0 matches all.
 	Page int
+	// Installation restricts the fault to requests about one installation
+	// (its token request, or a listing made with its token); 0 matches all.
+	Installation int64
 	// Times is how many requests the fault applies to: 0 means once, a
 	// negative number means until ClearFaults.
 	Times int
@@ -59,11 +62,12 @@ func (s *Server) ClearFaults() {
 }
 
 // fault returns the first queued fault matching the request and uses it up.
-func (s *Server) fault(endpoint string, page int) *Fault {
+func (s *Server) fault(endpoint string, page int, installation int64) *Fault {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, f := range s.faults {
-		if (f.Endpoint != "" && f.Endpoint != endpoint) || (f.Page != 0 && f.Page != page) {
+		if (f.Endpoint != "" && f.Endpoint != endpoint) || (f.Page != 0 && f.Page != page) ||
+			(f.Installation != 0 && f.Installation != installation) {
 			continue
 		}
 		if f.Times > 0 {

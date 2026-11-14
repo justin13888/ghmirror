@@ -81,20 +81,21 @@ func TestOrphanAndReappear(t *testing.T) {
 	hits := e.upstreamHits("acme/app")
 
 	// Two complete listings without it, with failed listings in between
-	// that count for nothing.
-	e.healthy()
+	// that count for nothing. Until it is orphaned it is still fetched (and
+	// refused: GitHub no longer grants it).
+	e.cycle()
 	e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.Repositories, Status: 500, Times: 3})
 	for range 3 {
 		if res := e.cycle(); res.DiscoveryErr == nil {
 			t.Fatal("the injected failure did not reach discovery")
 		}
 	}
-	e.healthy()
-	if row := e.row(10); row.Status != state.StatusOK || row.MissingCount != 2 || !row.OrphanedAt.IsZero() {
+	e.cycle()
+	if row := e.row(10); !row.Status.Syncable() || row.MissingCount != 2 || !row.OrphanedAt.IsZero() || row.FailCount == 0 {
 		t.Fatalf("after two complete listings = %+v", row)
 	}
 	// The third one orphans it; the data stays.
-	e.healthy()
+	e.cycle()
 	row := e.row(10)
 	if row.Status != state.StatusOrphaned || !row.OrphanedAt.Equal(e.clock.Now()) || !e.hasDir(10) {
 		t.Fatalf("after three complete listings = %+v", row)
@@ -122,21 +123,25 @@ func TestOrphanAndReappear(t *testing.T) {
 
 	// Missing once or twice and back: the count starts over.
 	e.gh.RemoveRepo(10)
-	e.healthy()
-	e.healthy()
+	e.cycle()
+	e.cycle()
 	e.gh.AddRepo(1, fakegithub.Repo{ID: 10, FullName: "acme/app"})
+	e.clock.Advance(MaxBackoff)
 	e.healthy()
+	if row := e.row(10); row.Status != state.StatusOK || row.MissingCount != 0 {
+		t.Fatalf("back after two listings: %+v", row)
+	}
 	e.gh.RemoveRepo(10)
-	e.healthy()
-	e.healthy()
-	if row := e.row(10); row.Status != state.StatusOK || row.MissingCount != 2 {
+	e.cycle()
+	e.cycle()
+	if row := e.row(10); !row.Status.Syncable() || row.MissingCount != 2 {
 		t.Fatalf("the missing count did not start over: %+v", row)
 	}
 
 	// An uninstalled App is a complete listing without the installation.
 	e.gh.RemoveInstallation(1)
 	for range OrphanAfter {
-		e.healthy()
+		e.cycle()
 	}
 	if e.status(10) != state.StatusOrphaned || e.status(11) != state.StatusOrphaned || !e.hasDir(11) {
 		t.Fatalf("after the App was uninstalled: %s / %s", e.status(10), e.status(11))
@@ -184,7 +189,7 @@ func TestSuspendedInstallation(t *testing.T) {
 	e.assertMirrored(10, u)
 }
 
-// 1,000 repositories cost twelve API calls on the first cycle and eleven
+// 1,000 repositories cost thirteen API calls on the first cycle and twelve
 // afterwards, and an unchanged listing writes nothing.
 func TestDiscoveryOfAThousandRepositories(t *testing.T) {
 	e := newEnv(t, func(s *settings) { s.include = []string{"acme/app"} })
@@ -194,8 +199,8 @@ func TestDiscoveryOfAThousandRepositories(t *testing.T) {
 		e.gh.AddRepo(1, fakegithub.Repo{ID: int64(i), FullName: fmt.Sprintf("acme/repo-%d", i), Fork: i%2 == 0})
 	}
 	e.healthy()
-	if n := e.gh.Count(""); n != 12 {
-		t.Fatalf("API calls in the first cycle = %d, want 12", n)
+	if n := e.gh.Count(""); n != 13 {
+		t.Fatalf("API calls in the first cycle = %d, want 13", n)
 	}
 	counts, err := e.state.CountByStatus(context.Background())
 	if err != nil || counts[state.StatusSkipped] != 999 || counts[state.StatusOK] != 1 {
@@ -204,8 +209,8 @@ func TestDiscoveryOfAThousandRepositories(t *testing.T) {
 	e.gh.ResetCalls()
 	started := time.Now()
 	e.healthy()
-	if n := e.gh.Count(""); n != 11 {
-		t.Fatalf("API calls in the second cycle = %d, want 11 (the token is cached)", n)
+	if n := e.gh.Count(""); n != 12 {
+		t.Fatalf("API calls in the second cycle = %d, want 12 (the token is cached)", n)
 	}
 	t.Logf("second cycle over 1,000 repositories took %v", time.Since(started))
 	if got := e.dirs(); !slices.Equal(got, []string{"1.git"}) {

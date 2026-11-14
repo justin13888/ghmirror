@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -91,6 +92,8 @@ type env struct {
 	trace *obs.Tracing
 	// free is what the disk probe reports, out of 1000 bytes.
 	free atomic.Uint64
+	// probeFails makes the disk probe return an error.
+	probeFails atomic.Bool
 
 	state   *state.Store
 	mirrors *mirror.Store
@@ -171,7 +174,12 @@ func (e *env) start() {
 	}
 	e.guard = retention.NewGuard(retention.GuardOptions{
 		Path: e.layout.Root, MinFree: config.MinFree{Percent: 10}, Logger: other, Metrics: e.metrics,
-		Probe: func(string) (uint64, uint64, error) { return e.free.Load(), 1000, nil },
+		Probe: func(string) (uint64, uint64, error) {
+			if e.probeFails.Load() {
+				return 0, 0, errors.New("statfs: input/output error")
+			}
+			return e.free.Load(), 1000, nil
+		},
 	})
 	if e.pass, err = retention.New(retention.Options{
 		State: e.state, Mirrors: e.mirrors, Retention: e.set.retention, Clock: e.clock, Logger: other, Metrics: e.metrics,
@@ -345,11 +353,9 @@ func (e *env) eventually(what string, cond func() bool) {
 	}
 }
 
-func writeFile(path string) error { return os.WriteFile(path, nil, 0o600) }
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+func (e *env) hasRow(id int64) bool {
+	_, err := e.state.GetRepo(context.Background(), id)
+	return !errors.Is(err, state.ErrNotFound)
 }
 
 func itoa(id int64) string { return strconv.FormatInt(id, 10) }

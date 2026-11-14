@@ -138,7 +138,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		defer s.mu.Unlock()
 		s.calls = append(s.calls, Call{Endpoint: endpoint, Page: page, Status: rec.status})
 	}()
-	f := s.fault(endpoint, page)
+	if endpoint == Repositories {
+		s.mu.Lock()
+		if t, ok := s.tokens[bearer(r)]; ok {
+			installID = t.installation
+		}
+		s.mu.Unlock()
+	}
+	f := s.fault(endpoint, page, installID)
 	if f.interrupt(w, r) {
 		if f.Status != 0 {
 			rec.status = f.Status

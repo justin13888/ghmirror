@@ -76,7 +76,7 @@ func TestAcceptance_StateLoss(t *testing.T) {
 	}
 	e.gh.RemoveRepo(12)
 	e.start()
-	if err := e.s.Recover(context.Background()); err != nil {
+	if err := e.mirrors.RecoverAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := e.state.ListRepos(context.Background(), state.ListFilter{}); err != nil || len(rows) != 0 {
@@ -155,7 +155,7 @@ func TestAcceptance_RetentionPrunes(t *testing.T) {
 	e.gh.RemoveRepo(11)
 	e.gh.UpdateRepo(12, func(r *fakegithub.Repo) { r.Archived = true })
 	for range OrphanAfter {
-		e.healthy()
+		e.cycle() // the repository that left is still fetched, in vain, until it is orphaned
 	}
 	if e.status(11) != state.StatusOrphaned || e.status(12) != state.StatusSkipped || !e.hasDir(11) || !e.hasDir(12) {
 		t.Fatalf("statuses = %s / %s", e.status(11), e.status(12))
@@ -279,7 +279,7 @@ func TestAcceptance_KillMidSync(t *testing.T) {
 			}
 			if restart {
 				e.start()
-				if err := e.s.Recover(context.Background()); err != nil {
+				if err := e.mirrors.RecoverAll(context.Background()); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -32,8 +32,8 @@ const (
 	// MetaLastCycle is the state meta key holding the Unix time the last
 	// cycle completed, for processes that only read the state DB.
 	MetaLastCycle = "sched_last_cycle"
-	// PauseRateLimit is the pause reason while GitHub's rate limit holds
-	// the scheduler back; retention.PauseReason is the other one.
+	// PauseRateLimit is the pause reason while GitHub's global rate limit
+	// holds the scheduler back; the others are the disk guard's.
 	PauseRateLimit = "rate_limit"
 	// OrphanAfter is the number of consecutive complete listings a
 	// repository must be absent from before it is orphaned.
@@ -45,8 +45,12 @@ const (
 	maintenanceInterval = 24 * time.Hour
 	// maxRepolls bounds the immediate re-syncs of a repository whose
 	// upstream keeps moving; after that it waits for the next cycle.
-	maxRepolls  = 3
-	pingTimeout = 10 * time.Second
+	maxRepolls = 3
+	// discoveryFreshness is how old the last complete discovery may be (or
+	// two poll intervals, if that is longer) for retention to trust the
+	// clock.
+	discoveryFreshness = 15 * time.Minute
+	pingTimeout        = 10 * time.Second
 )
 
 // Options configures a Scheduler. State, Mirrors, GitHub, Guard and
@@ -175,28 +179,17 @@ func waitTimer(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Recover is the startup pass of docs/spec/03-sync.md: it removes what a
-// killed process left behind in every repository and logs changes that
-// were applied but not recorded. Run calls it; it must finish before any
-// cycle starts.
-func (s *Scheduler) Recover(ctx context.Context) error {
-	return s.mirrors.RecoverAll(ctx)
-}
-
-// Run recovers the repositories and then starts a cycle every poll
-// interval until ctx is cancelled. A cycle whose repositories are still
-// syncing does not hold the next one back. On cancellation the git children
-// are stopped, Run waits for the workers and returns nil. The only error is
-// being started on a read-only repository store: this process is not the
-// writer and must not schedule anything.
+// Run starts a cycle every poll interval until ctx is cancelled. A cycle
+// whose repositories are still syncing does not hold the next one back. On
+// cancellation the git children are stopped, Run waits for the workers and
+// returns nil. The only error is being started on a read-only repository
+// store: this process is not the writer and must not schedule anything.
+//
+// Run does not recover the repositories: the caller runs
+// mirror.Store.RecoverAll once at startup, before Run (serve does).
 func (s *Scheduler) Run(ctx context.Context) error {
 	if s.mirrors.ReadOnly() {
 		return fmt.Errorf("sched: %w", mirror.ErrReadOnly)
-	}
-	if err := s.Recover(ctx); err != nil && ctx.Err() == nil {
-		// Repositories that could not be recovered fail their syncs and
-		// back off on their own; the others must still be mirrored.
-		s.log.ErrorContext(ctx, "startup recovery left problems behind", "error", err.Error())
 	}
 	for ctx.Err() == nil {
 		cctx, c := s.begin(ctx)
@@ -232,8 +225,8 @@ type Status struct {
 	// DiscoveryError is why the most recent discovery was not complete;
 	// empty when it was.
 	DiscoveryError string
-	// PausedReason is "" while syncing, else retention.PauseReason or
-	// PauseRateLimit.
+	// PausedReason is "" while syncing, else retention.PauseReason,
+	// retention.PauseUnknown or PauseRateLimit.
 	PausedReason string
 	// PausedUntil is when a rate-limit pause ends.
 	PausedUntil time.Time
@@ -257,14 +250,15 @@ func (s *Scheduler) Status(ctx context.Context) (Status, error) {
 	st.InFlight = len(s.inflight)
 	s.mu.Unlock()
 	st.Counts = counts
-	st.PausedReason, st.PausedUntil = s.paused(s.guard.Tripped())
+	st.PausedReason, st.PausedUntil = s.paused(s.guard.Reason())
 	st.DiskFree, st.DiskTotal = s.guard.Usage()
 	return st, nil
 }
 
-// paused returns why syncing is held back right now, and until when if
-// that is known. The disk guard takes precedence.
-func (s *Scheduler) paused(tripped bool) (string, time.Time) {
+// paused returns why nothing is fetched right now, and until when if that
+// is known: the disk guard's reason when it has one, else the global
+// rate-limit pause.
+func (s *Scheduler) paused(guard string) (string, time.Time) {
 	until := s.gh.PausedUntil()
 	limited := 0.0
 	if !until.IsZero() {
@@ -272,8 +266,8 @@ func (s *Scheduler) paused(tripped bool) (string, time.Time) {
 	}
 	s.metrics.Paused.WithLabelValues(PauseRateLimit).Set(limited)
 	switch {
-	case tripped:
-		return retention.PauseReason, time.Time{}
+	case guard != "":
+		return guard, time.Time{}
 	case limited == 1:
 		return PauseRateLimit, until
 	}

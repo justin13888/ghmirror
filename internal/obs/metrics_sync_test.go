@@ -14,6 +14,7 @@ func touchSync(m *Metrics) {
 	m.Paused.WithLabelValues("disk").Set(0)
 	m.DiskFree.Set(1)
 	m.DiskTotal.Set(2)
+	m.DiskProbeErrors.Inc()
 	m.RetentionPasses.WithLabelValues("ok").Inc()
 	m.RemovedRepos.Inc()
 	m.RemovedRepoBytes.Add(1)

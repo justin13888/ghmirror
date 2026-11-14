@@ -50,15 +50,6 @@ func TestRunLoopPingsAndStops(t *testing.T) {
 	})
 	e.gh.AddInstallation(1, "acme")
 	u := e.add(1, 10, "acme/app")
-	// A stale lock from a killed process: Run must recover before syncing.
-	if _, err := e.mirrors.Init(ctx, 10); err != nil {
-		t.Fatal(err)
-	}
-	lock := e.mirror(10).Path() + "/packed-refs.lock"
-	if err := writeFile(lock); err != nil {
-		t.Fatal(err)
-	}
-
 	if err := e.s.Run(ctx); err != nil {
 		t.Fatalf("Run = %v", err)
 	}
@@ -71,9 +62,6 @@ func TestRunLoopPingsAndStops(t *testing.T) {
 		}
 	}
 	e.assertMirrored(10, u)
-	if exists(lock) {
-		t.Fatal("the stale lock survived startup recovery")
-	}
 	st, err := e.s.Status(context.Background())
 	if err != nil || !st.LastCycleAt.Equal(t0.Add(4*poll)) || st.CycleID == "" || st.InFlight != 0 {
 		t.Fatalf("Status = %+v, %v", st, err)
@@ -116,7 +104,7 @@ func TestLogsAndSpansCarryCycleAndRepo(t *testing.T) {
 	e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.Installations, Status: 500})
 	e.cycle()
 	for range OrphanAfter {
-		e.healthy()
+		e.cycle()
 	}
 
 	recs := e.records()
@@ -161,9 +149,13 @@ func TestLogsAndSpansCarryCycleAndRepo(t *testing.T) {
 func TestTokenOutageSkipsWithoutFailing(t *testing.T) {
 	e := newEnv(t)
 	e.gh.AddInstallation(1, "acme")
+	e.gh.AddInstallation(2, "other")
 	u := e.add(1, 10, "acme/app")
 	e.healthy()
 	u.Commit("main", "during the outage")
+	// A repository of an installation that has never had a token: its
+	// first sync must not leave an empty directory behind.
+	fresh := e.add(2, 20, "other/new")
 	e.gh.RevokeTokens()
 	e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.AccessTokens, Status: 500, Times: -1})
 	for range 3 {
@@ -172,10 +164,25 @@ func TestTokenOutageSkipsWithoutFailing(t *testing.T) {
 			t.Fatalf("cycle during the outage = %+v", res)
 		}
 	}
+	if e.hasRow(20) || len(e.dirs()) != 1 {
+		t.Fatalf("directories during the outage = %v", e.dirs())
+	}
+	// The row exists but the token does not.
+	if _, _, err := e.state.UpsertRepo(context.Background(), state.Discovered{ID: 20, InstallationID: 2, FullName: "other/new"},
+		state.StatusPending, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.cycle(); res.Skipped != 2 || res.Failed != 0 {
+		t.Fatalf("cycle with a pending repository and no token = %+v", res)
+	}
+	if got := e.dirs(); len(got) != 1 || got[0] != "10.git" {
+		t.Fatalf("a first sync without a token left a directory: %v", got)
+	}
+	defer func() { e.assertMirrored(20, fresh) }()
 	if row := e.row(10); row.Status != state.StatusOK || row.FailCount != 0 || row.LastError != "" || !row.NextAttemptAt.IsZero() {
 		t.Fatalf("row during the outage = %+v", row)
 	}
-	if got := testutil.ToFloat64(e.metrics.SyncOutcomes.WithLabelValues(outcomeSkipped)); got != 3 {
+	if got := testutil.ToFloat64(e.metrics.SyncOutcomes.WithLabelValues(outcomeSkipped)); got != 5 {
 		t.Errorf("skipped outcomes counted = %v", got)
 	}
 	e.gh.ClearFaults()

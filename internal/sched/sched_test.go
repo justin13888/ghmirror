@@ -247,24 +247,26 @@ func TestMaintenanceAtMostDaily(t *testing.T) {
 	if runs() != 1 {
 		t.Fatalf("maintenance runs after the first sync = %v", runs())
 	}
+	first := e.clock.Now()
 	e.healthy() // nothing changed
 	u.Commit("main", "same day")
 	e.healthy()
-	e.clock.Advance(maintenanceInterval - 10*time.Minute)
+	// One poll interval short of a day after the first run: not yet.
+	e.clock.Set(first.Add(maintenanceInterval - 2*poll))
 	u.Commit("main", "still the same day")
 	e.healthy()
 	if runs() != 1 {
 		t.Fatalf("maintenance ran %v times within a day", runs())
 	}
-	e.clock.Advance(10 * time.Minute)
-	e.healthy() // a day later, but nothing changed
-	if runs() != 1 {
-		t.Fatal("maintenance ran without a change")
-	}
+	// Exactly a day after it: due.
 	u.Commit("main", "next day")
 	e.healthy()
+	if !e.clock.Now().Equal(first.Add(maintenanceInterval)) || runs() != 2 {
+		t.Fatalf("maintenance runs exactly a day later = %v, want 2", runs())
+	}
+	e.healthy() // nothing changed
 	if runs() != 2 {
-		t.Fatalf("maintenance runs a day later = %v, want 2", runs())
+		t.Fatal("maintenance ran without a change")
 	}
 	// A restart forgets the times: one extra run, never a deleting one.
 	e.start()

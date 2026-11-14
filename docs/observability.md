@@ -64,9 +64,10 @@ restarted as the writer.
 | `ghmirror_sync_last_completed_cycle_timestamp_seconds` | gauge | | Unix time the last sync cycle completed with a complete discovery and without being paused. |
 | `ghmirror_sync_repo_outcomes_total` | counter | `outcome` | Repository syncs by outcome (ok, error, skipped, canceled). |
 | `ghmirror_repos` | gauge | `status` | Repositories by status (pending, ok, failing, orphaned, suspended, skipped, expired). |
-| `ghmirror_sync_paused` | gauge | `reason` | Whether syncing is paused (1) for the reason (disk, rate_limit). |
+| `ghmirror_sync_paused` | gauge | `reason` | Whether syncing is paused (1) for the reason (disk, disk_unknown, rate_limit). |
 | `ghmirror_disk_free_bytes` | gauge | | Free bytes on the data volume, as the disk guard last measured them. |
 | `ghmirror_disk_total_bytes` | gauge | | Capacity of the data volume in bytes, as the disk guard last measured it. |
+| `ghmirror_disk_probe_errors_total` | counter | | Failed attempts of the disk guard to measure the data volume. |
 | `ghmirror_retention_passes_total` | counter | `outcome` | Retention passes by outcome (ok, error). |
 | `ghmirror_retention_removed_repos_total` | counter | | Repositories removed because they were orphaned or skipped for longer than the retention window. |
 | `ghmirror_retention_removed_repo_bytes_total` | counter | | Disk bytes freed by removing repositories past the retention window. |
