@@ -80,26 +80,35 @@ goroutines, holding that repository's mutex:
 1. If the disk guard is tripped (section 5), skip.
 2. `git ls-remote --symref <url> HEAD 'refs/heads/*' 'refs/tags/*'`.
 3. Compare with the repository's own live refs and HEAD (never with the state
-   DB). Equal: record success and stop.
+   DB). Equal: run step 7 (a comparison against a cached log tip, normally
+   without starting git), record success and stop.
 4. `git fetch --no-tags --prune --force --no-write-fetch-head` into
    `refs/ghmirror/incoming/{heads,tags}/*`. Never `--atomic`.
 5. Plan = diff(live refs, staged refs). A head update is a fast-forward when
    the old tip is an ancestor of the new one; any tag change is non-ff.
-6. Apply in three idempotent `git update-ref --stdin` batches, each with
-   old-value checks: **(a)** create an archive ref for every non-ff or deleted
-   tip, **(b)** delete live refs, **(c)** create/update live refs and set HEAD.
-   Deletes and creates are separate because git rejects replacing `a` with
-   `a/b` in one transaction. Archive timestamps are unique per repository
-   (`max(now, last+1)`); an existing archive ref for the same name and tip is
-   reused, so a re-run after a crash does not duplicate.
+6. Apply in four idempotent `git update-ref --no-deref --stdin -z`
+   transactions, each with old-value checks: **(a)** create an archive ref for
+   every non-ff or deleted tip, **(b)** delete live refs, **(c)** create/update
+   live refs, **(d)** point HEAD at upstream's default branch. Deletes and
+   creates are separate because git rejects replacing `a` with `a/b` in one
+   transaction; HEAD is separate because git rejects a transaction that
+   updates both HEAD and the branch HEAD points at. Archive timestamps are
+   unique per repository (`max(now, last+1)`). An archive ref for the same
+   name and tip that no snapshot names is left over from an interrupted apply:
+   it is deleted in the same transaction that creates the new one, so a re-run
+   after a crash does not duplicate, the tip is never without a ref, and
+   retention counts from the moment the tip really stopped being live. An
+   archive ref a snapshot names is history and is never replaced.
 7. Append to the snapshot log if the live map differs from the log tip.
 8. If the staged refs differ from the `ls-remote` result, the remote moved
    mid-sync: re-poll immediately, without backoff.
 
 A kill at any point leaves every previously observed tip either live or
 archived. At startup, after taking the lock and before any worker runs: remove
-stale `*.lock` files and `objects/pack/tmp_*` in every repository, remove
-leftover `*.git.tmp` directories, and run step 7 for every repository.
+stale `*.lock` files, `objects/pack/tmp_*`, `objects/pack/*.keep` and other
+temporary object files in every repository, remove leftover `*.git.tmp`
+directories, finish an interrupted object reclaim (section 5), and run step 7
+for every repository.
 
 Failure handling: per-repository exponential backoff with jitter, capped at 1h;
 one failing repository never blocks another. On 403/429 from the API honour
@@ -114,7 +123,9 @@ variable) and the child's environment. It never appears in a URL, argv, git
 config, a log line, a span attribute or an error string. Git children get an
 allowlisted environment (no inherited `GIT_TRACE*`, `GIT_CURL_VERBOSE`), empty
 system/global config, `GIT_TERMINAL_PROMPT=0`, their own process group, and are
-killed as a group on cancellation.
+killed as a group on cancellation. Commands that talk to upstream run with
+`GIT_ALLOW_PROTOCOL=http:https`; the remote URL must be a plain http(s) URL
+without credentials. Git 2.46 or newer is required.
 
 Maintenance (after syncs that changed a repository, at most daily per
 repository) uses only non-deleting commands: `git repack -d --geometric=2
@@ -129,8 +140,9 @@ change of the live ref map:
 - Tree: one file `refs`. First line `HEAD <refname>` when HEAD is set, then
   `<sha> <refname>` lines sorted by refname, each ending in `\n`.
 - Committer date: observation time, strictly greater than the parent's.
-- Message: subject `snapshot`, then one line per change:
+- Message: subject `snapshot`, a blank line, then one line per ref change:
   `<create|update|force|delete> <refname> <old-sha|-> <new-sha|-> [<archive-ref>]`.
+  A change of HEAD alone has no line; the `refs` file records it.
 
 The ref map at time T is the `refs` file of the newest log commit dated at or
 before T; asking for a time before the first commit is an error. A snapshot
@@ -139,7 +151,9 @@ log itself is never truncated.
 
 Recovery paths, none of which write to a mirror: archive refs are fetchable by
 name, any retained commit by SHA, and a bundle of the ref map at T can be
-downloaded.
+downloaded. The bundle is assembled by ghmirror (a v2 bundle header naming the
+refs as they were at T, followed by the output of `git pack-objects --revs`),
+because `git bundle create` can only name refs that exist in the repository.
 
 ## 5. Retention and storage
 
@@ -147,7 +161,10 @@ downloaded.
 - `retention` (default `365d`; `forever` disables): daily, per repository under
   its mutex, delete archive refs whose timestamp is older than the window; if
   any were deleted, reclaim with `git repack -a -d` and
-  `git prune --expire=now`. This is the only code path that deletes objects.
+  `git prune --expire=now`, then rewrite the commit graph if there is one.
+  This is the only code path that deletes objects. A marker file in the
+  repository records a reclaim in progress, so one interrupted after the refs
+  were deleted is finished at startup or by the next pass.
 - Repositories `orphaned` (or skipped after having been cloned) for longer than
   the window are removed; the state row becomes `expired`.
 - Disk guard: `min_free` (default `10%`, or a size such as `5GiB`). While free
@@ -168,7 +185,9 @@ discovery re-adopts existing `repos/<id>.git` directories.
 
 Migrations are embedded and applied at start. Only the process holding
 `<data>/.ghmirror/lock` syncs, maintains or prunes; a second process serves
-read-only.
+read-only: it opens the state DB query-only (and refuses to start on a schema
+version it does not expect) and its repository store rejects every mutating
+operation.
 
 ## 7. HTTP interface (public port, default `:8080`)
 
@@ -227,8 +246,8 @@ bounded.
 - `/metrics`: Prometheus. Every metric is listed in `docs/observability.md`; a
   test fails if the two differ.
 
-Traces: OpenTelemetry over OTLP, enabled when `OTEL_EXPORTER_OTLP_ENDPOINT` is
-set. Spans: sync cycle, repository sync, each git command, each GitHub API
+Traces: OpenTelemetry over OTLP/HTTP, enabled when
+`OTEL_EXPORTER_OTLP_ENDPOINT` is set. Spans: sync cycle, repository sync, each git command, each GitHub API
 call, each HTTP request. Logs are JSON (`log/slog`) with `trace_id`, `repo_id`
 and `cycle_id` where they apply. `healthcheck_ping_url`, if set, is requested
 after each completed cycle.
@@ -267,6 +286,13 @@ variables are errors.
 | `GHM_LOG_LEVEL` | no | `info` |
 | `GHM_GITHUB_URL` / `GHM_GITHUB_API_URL` | no | `https://github.com` / `https://api.github.com` |
 
+Value formats: durations are Go durations with an optional leading day count
+(`90s`, `2m`, `365d`, `1d12h`); `GHM_RETENTION` also accepts `forever`;
+`GHM_MIN_FREE` is a percentage (`10%`) or a size (`5GiB`, `500MB`), `0`
+disabling the guard; globs are lower-cased and must have the form
+`owner/repo`; in YAML the two glob settings may be lists. Every problem is
+reported at once, naming the variable.
+
 ## 11. Packages
 
 | Package | Owns |
@@ -274,6 +300,8 @@ variables are errors.
 | `cmd/ghmirror` | `main`, nothing else |
 | `internal/config` | Loading and validating configuration |
 | `internal/obs` | Logger, metric registry, tracer setup, ops server |
+| `internal/clock` | The injected clock and its test double |
+| `internal/datadir` | Data directory layout, session key, single-writer lock |
 | `internal/state` | SQLite store and migrations |
 | `internal/gitx` | Running git: environment, askpass, process groups, caps |
 | `internal/mirror` | One repository: init, sync apply, snapshot log, read queries, maintenance, recovery |
