@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"net"
+	"net/http"
 	"syscall"
 	"testing"
 	"time"
@@ -29,6 +30,15 @@ func TestSecondSignalKillsDuringAHungShutdown(t *testing.T) {
 			if _, err := conn.Write([]byte("GET /healthz HTTP/1.1\r\nHost: x\r\n")); err != nil { // no end of headers
 				t.Fatal(err)
 			}
+			// The shutdown only waits for a connection the server has
+			// accepted; one still in the kernel's queue is dropped with the
+			// listener. Connections are accepted in order, so an answer on
+			// a later one says the stuck one is in the server's hands.
+			resp, err := (&http.Client{Timeout: deadline}).Get("http://" + p.addr + "/healthz")
+			if err != nil {
+				t.Fatalf("GET /healthz: %v\n%s", err, p.logs.String())
+			}
+			_ = resp.Body.Close()
 
 			if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 				t.Fatal(err)

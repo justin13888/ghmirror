@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -23,19 +22,6 @@ import (
 	"github.com/justin13888/ghmirror/internal/testing/fakeoidc"
 	"github.com/justin13888/ghmirror/internal/testing/fakeupstream"
 )
-
-// freeAddr returns a loopback address nothing listens on. The public URL
-// has to be known before the binary starts (it is the OIDC redirect
-// target), so the port cannot be left to the kernel at bind time.
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	return ln.Addr().String()
-}
 
 // git runs a git client the way a user's would, without their
 // configuration, and returns its combined output.
@@ -100,12 +86,19 @@ func TestSignInCloneAndRecoverThroughTheBinary(t *testing.T) {
 	gh.AddRepo(1, fakegithub.Repo{ID: 10, FullName: "acme/app"})
 	idp := fakeoidc.New(t)
 
-	addr := freeAddr(t)
+	// Readers come in through a relay: its address is known now, the
+	// binary's only once the kernel has given it a port.
+	door := newRelay(t)
+	addr := door.Addr()
 	base := "http://" + addr
 	p := serve(t, t.TempDir(),
 		"GHM_APP_KEY_FILE="+gh.KeyFile(true), "GHM_GITHUB_API_URL="+gh.URL, "GHM_GITHUB_URL="+up.URL,
-		"GHM_PUBLIC_URL="+base, "GHM_HTTP_ADDR="+addr, "GHM_POLL_INTERVAL=1s",
+		"GHM_PUBLIC_URL="+base, "GHM_POLL_INTERVAL=1s",
 		"GHM_OIDC_ISSUER="+idp.URL, "GHM_OIDC_CLIENT_ID="+idp.ClientID)
+	if p.public == "" {
+		t.Fatalf("the public listener's address is not logged:\n%s", p.logs.String())
+	}
+	door.To(p.public)
 	remote := func(cred string) string {
 		if cred == "" {
 			return base + "/acme/app.git"
