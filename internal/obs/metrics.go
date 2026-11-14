@@ -40,6 +40,9 @@ type Metrics struct {
 	RecoveredFiles *prometheus.CounterVec
 	// Maintenance counts maintenance runs by outcome (mirror).
 	Maintenance *prometheus.CounterVec
+
+	// SyncMetrics are defined in metrics_sync.go.
+	SyncMetrics
 }
 
 // NewMetrics creates a fresh registry with every ghmirror metric registered.
@@ -62,6 +65,7 @@ func NewMetrics() *Metrics {
 		"Stale files removed by crash recovery, by kind (lock, tmp, repo_tmp).", "kind")
 	m.Maintenance = m.counterVec("ghmirror_maintenance_runs_total",
 		"Repository maintenance runs by outcome (ok, error).", "outcome")
+	m.registerSync()
 	return m
 }
 

@@ -136,6 +136,7 @@ func TestMetricsCatalog(t *testing.T) {
 	m.SnapshotAppends.Inc()
 	m.RecoveredFiles.WithLabelValues("lock").Inc()
 	m.Maintenance.WithLabelValues("ok").Inc()
+	touchSync(m)
 	families, err := m.Registry().Gather()
 	if err != nil {
 		t.Fatal(err)
