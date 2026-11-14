@@ -49,8 +49,9 @@ type walk struct {
 	dir string
 	// data is the compose volume.
 	data string
-	// addr is the address the service is published on; base its URL.
-	addr, base string
+	// door is the address the service is published on; base its URL.
+	door *relay
+	base string
 	// env is the environment of the running service; ops its ops address.
 	env  []string
 	ops  string
@@ -84,11 +85,11 @@ func newWalk(t *testing.T) *walk {
 	t.Helper()
 	w := &walk{
 		t: t, gh: fakegithub.New(t, clock.System{}), up: fakeupstream.New(t), idp: fakeoidc.New(t), fm: fakemanifest.New(t),
-		dir: t.TempDir(), data: t.TempDir(), addr: freeAddr(t), nextID: 100,
+		dir: t.TempDir(), data: t.TempDir(), door: newRelay(t), nextID: 100,
 		expect: map[string]bool{}, upstream: map[string]*fakeupstream.Repo{}, installs: map[string]int64{}, tips: map[string]string{}, settings: map[string]string{},
 		fills: map[string]string{}, outputs: map[string]string{},
 	}
-	w.base = "http://" + w.addr
+	w.base = "http://" + w.door.Addr()
 	w.fills[readmeURL] = w.base
 	w.gh.ProtectUpstream(w.up)
 	// The App `app-manifest` creates is the one the fake GitHub knows.
@@ -224,7 +225,7 @@ func (w *walk) composeUp() {
 	}
 	// What the test stands in for: GitHub, and the two published ports.
 	env["GHM_GITHUB_URL"], env["GHM_GITHUB_API_URL"] = w.up.URL, w.gh.URL
-	env["GHM_HTTP_ADDR"], env["GHM_OPS_ADDR"] = w.addr, "127.0.0.1:0"
+	env["GHM_HTTP_ADDR"], env["GHM_OPS_ADDR"] = "127.0.0.1:0", "127.0.0.1:0"
 	w.env = []string{"PATH=" + os.Getenv("PATH")}
 	for name, value := range env {
 		w.env = append(w.env, name+"="+value)
@@ -239,26 +240,18 @@ func (w *walk) composeUp() {
 	if err := cmd.Start(); err != nil {
 		w.t.Fatal(err)
 	}
-	w.logs = &logs{changed: make(chan struct{}, 1)}
-	exited := make(chan struct{})
+	w.logs = &logs{changed: make(chan struct{}, 1), ended: make(chan struct{})}
 	go func() {
 		w.logs.collect(stderr)
 		_ = cmd.Wait()
-		close(exited)
 	}()
 	w.t.Cleanup(func() { _ = cmd.Process.Kill() })
-	// A configuration the binary refuses ends the process: fail with what
-	// it said rather than wait for a log record that never comes.
-	for w.logs.record("all services started") == nil {
-		select {
-		case <-exited:
-			w.t.Fatalf("the service configured as the README says did not start:\n%s", w.logs.String())
-		case <-w.logs.changed:
-		case <-time.After(deadline):
-			w.t.Fatalf("the service did not start within %s:\n%s", deadline, w.logs.String())
-		}
-	}
+	// A configuration the binary refuses ends the process, and this fails
+	// with what it said.
+	w.logs.waitFor(w.t, "all services started")
 	w.ops, _ = w.logs.record("ops server listening")["addr"].(string)
+	public, _ := w.logs.record("http server listening")["addr"].(string)
+	w.door.To(public)
 }
 
 var (
