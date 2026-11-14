@@ -1,0 +1,14 @@
+apiVersion: v2
+name: ghmirror
+description: Read-only GitHub mirror with retained history, served over HTTP as a web browser and git clone
+type: application
+# release-please owns the next two lines; never edit them by hand.
+version: 0.0.0 # x-release-please-version
+appVersion: "0.0.0" # x-release-please-version
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/justin13888/ghmirror
+sources:
+  - https://github.com/justin13888/ghmirror
+keywords: [git, github, mirror, backup]
+annotations:
+  artifacthub.io/license: AGPL-3.0-only

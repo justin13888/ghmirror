@@ -1,0 +1,9 @@
+# Only what is required.
+publicUrl: https://mirror.example.com
+github:
+  appId: 123456
+  privateKey:
+    existingSecret: ghmirror-github-app
+oidc:
+  issuer: https://id.example.com
+  clientId: ghmirror

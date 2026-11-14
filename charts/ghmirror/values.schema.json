@@ -1,0 +1,158 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ghmirror chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object", "description": "Reserved by Helm."},
+    "publicUrl": {"type": "string", "pattern": "^(https?://[^\\s/]+.*)?$", "description": "Required. The https URL users reach the mirror at."},
+    "github": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "appId": {"description": "Required. The GitHub App's numeric ID.", "oneOf": [{"type": "integer", "minimum": 1}, {"type": "string", "pattern": "^[0-9]*$"}]},
+        "privateKey": {"type": "object", "additionalProperties": false, "properties": {"existingSecret": {"type": "string", "description": "Required. Existing Secret holding the App's private key."}, "key": {"type": "string", "minLength": 1}}}
+      }
+    },
+    "oidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "issuer": {"type": "string", "pattern": "^(https?://[^\\s/]+.*)?$"},
+        "clientId": {"type": "string"},
+        "clientSecret": {"type": "object", "additionalProperties": false, "properties": {"existingSecret": {"type": "string", "description": "Existing Secret holding the OIDC client secret; empty for a public client."}, "key": {"type": "string", "minLength": 1}}}
+      }
+    },
+    "include": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "exclude": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "skipArchived": {"type": "boolean"},
+    "skipForks": {"type": "boolean"},
+    "pollInterval": {"type": "string", "pattern": "^([0-9]+(d|h|m|s|ms|us|µs|ns))*$"},
+    "workers": {"type": ["integer", "null"], "minimum": 1},
+    "retention": {"type": "string", "pattern": "^(forever|([0-9]+(d|h|m|s|ms|us|µs|ns))*)$"},
+    "minFree": {"type": "string"},
+    "logLevel": {"type": "string", "enum": ["", "debug", "info", "warn", "error"]},
+    "healthcheckPingUrl": {"type": "string"},
+    "otlp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {"type": "string"}
+      }
+    },
+    "extraEnv": {"type": "array", "items": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}}},
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "digest": {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"},
+        "pullPolicy": {"type": "string", "enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}},
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {"type": "string", "minLength": 1},
+        "storageClass": {"type": "string"}
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": {"type": "object"},
+        "limits": {"type": "object"},
+        "claims": {"type": "array"}
+      }
+    },
+    "startupProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "periodSeconds": {"type": "integer", "minimum": 1},
+        "failureThreshold": {"type": "integer", "minimum": 1}
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"},
+        "name": {"type": "string"},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "podAnnotations": {"type": "object", "additionalProperties": {"type": "string"}},
+    "podLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+    "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+    "tolerations": {"type": "array", "items": {"type": "object"}},
+    "affinity": {"type": "object"},
+    "priorityClassName": {"type": "string"},
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "httpRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "parentRefs": {"type": "array", "items": {"type": "object", "required": ["name"]}},
+        "hostnames": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "timeouts": {"type": "object", "additionalProperties": false, "properties": {"request": {"type": "string"}, "backendRequest": {"type": "string"}}}
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"type": "string"},
+        "host": {"type": "string"},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+        "tls": {"type": "object", "additionalProperties": false, "properties": {"secretName": {"type": "string"}}}
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "interval": {"type": "string"},
+        "scrapeTimeout": {"type": "string"},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "prometheusRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "alertLabels": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "httpFrom": {"type": "array", "items": {"type": "object"}},
+        "opsFrom": {"type": "array", "items": {"type": "object"}},
+        "extraEgress": {"type": "array", "items": {"type": "object"}}
+      }
+    }
+  }
+}

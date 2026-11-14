@@ -1,0 +1,74 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- /*
+The alerts of docs/observability.md ("What to alert on"), selected on the job
+label the ServiceMonitor produces. test/chart fails when an expression names a
+ghmirror_* metric the binary does not register.
+*/ -}}
+{{- $job := printf "job=%q" (include "ghmirror.job" .) }}
+{{- $pvc := printf "namespace=%q,persistentvolumeclaim=%q" .Release.Namespace (include "ghmirror.pvcName" .) }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "ghmirror.fullname" . }}
+  labels:
+    {{- include "ghmirror.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: ghmirror.process
+      rules:
+        {{- include "ghmirror.alert" (list . "GhmirrorDown" "critical" "5m"
+          (printf "up{%s} == 0" $job)
+          "The process is gone or the ops port is unreachable.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorRestarting" "warning" ""
+          (printf "changes(process_start_time_seconds{%s}[1h]) > 2" $job)
+          "Crash loop: read the last ERROR log record before each exit.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorNobodyMirroring" "critical" "10m"
+          (printf "max(ghmirror_writer{%s}) == 0" $job)
+          "Every process serves read-only: the writer lock is held by something that is not mirroring (a stuck old process, a stale lock on a network filesystem).") | nindent 8 }}
+    - name: ghmirror.sync
+      rules:
+        {{- include "ghmirror.alert" (list . "GhmirrorNoCompletedCycle" "critical" "5m"
+          (printf "(time() - ghmirror_sync_last_completed_cycle_timestamp_seconds{%s} > 900) and on (job, instance) (ghmirror_writer{%s} == 1)" $job $job)
+          "No sync cycle has completed for 15 minutes: discovery is failing or syncing is paused. The discovery and paused alerts say which.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorDiscoveryFailing" "warning" ""
+          (printf "increase(ghmirror_discovery_runs_total{%s,outcome=\"incomplete\"}[30m]) > 3" $job)
+          "GitHub's listings fail or do not add up (an outage, a revoked permission, a suspended App). Known repositories keep syncing; nothing is orphaned meanwhile. The `discovery incomplete` log record names the cause.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorSyncPaused" "warning" "10m"
+          (printf "max by (reason) (ghmirror_sync_paused{%s}) == 1" $job)
+          "Syncing is paused. disk: below GHM_MIN_FREE, free space or grow the volume. disk_unknown: the volume could never be measured. rate_limit: GitHub's global limit, normally over within the hour.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorFetchesFailing" "warning" "30m"
+          (printf "sum(rate(ghmirror_git_command_duration_seconds_count{%s,command=~\"fetch|ls-remote\",outcome=\"error\"}[15m])) / sum(rate(ghmirror_git_command_duration_seconds_count{%s,command=~\"fetch|ls-remote\"}[15m])) > 0.2" $job $job)
+          "Upstream, the network or the App's credentials are failing for many repositories.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorRepositoriesFailing" "warning" "2h"
+          (printf "ghmirror_repos{%s,status=\"failing\"} > 0" $job)
+          "Some repositories are not being backed up; last_error on the status page says why.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorRateLimitNearlyExhausted" "warning" "15m"
+          (printf "ghmirror_github_rate_limit_remaining{%s} < 500" $job)
+          "The App is close to its API quota; raise pollInterval or narrow include.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorHistoryRewritten" "info" ""
+          (printf "increase(ghmirror_sync_ref_changes_total{%s,kind=~\"force|delete\"}[1h]) > 50" $job)
+          "Informational: upstream is rewriting or deleting a lot. The old tips are under refs/ghmirror/archive/ for the retention window.") | nindent 8 }}
+    - name: ghmirror.storage
+      rules:
+        {{- include "ghmirror.alert" (list . "GhmirrorVolumeAbove80Percent" "warning" "15m"
+          (printf "kubelet_volume_stats_used_bytes{%s} / kubelet_volume_stats_capacity_bytes{%s} > 0.8" $pvc $pvc)
+          "Grow the volume before the disk guard (minFree) pauses syncing.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorDiskAbove80Percent" "warning" "15m"
+          (printf "1 - ghmirror_disk_free_bytes{%s} / ghmirror_disk_total_bytes{%s} > 0.8" $job $job)
+          "The same as the volume alert, from the disk guard's own measurement.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorDiskCannotBeMeasured" "warning" ""
+          (printf "increase(ghmirror_disk_probe_errors_total{%s}[15m]) > 0" $job)
+          "statfs on the data directory fails. The guard keeps its last answer, or pauses syncing if it never had one.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorGitBeingKilled" "warning" ""
+          (printf "increase(ghmirror_recovery_removed_files_total{%s,kind=~\"lock|tmp\"}[1h]) > 0" $job)
+          "Git children died mid-operation (OOM kill, node eviction, timeout). Nothing is lost; find out what kills them.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorMaintenanceFailing" "warning" ""
+          (printf "increase(ghmirror_maintenance_runs_total{%s,outcome=\"error\"}[1d]) > 0" $job)
+          "Repositories are not being repacked; disk use and clone times grow.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorRetentionFailing" "warning" ""
+          (printf "increase(ghmirror_retention_passes_total{%s,outcome=\"error\"}[2d]) > 0" $job)
+          "Some repository could not be expired; superseded history is kept longer than the retention setting.") | nindent 8 }}
+{{- end }}
