@@ -11,12 +11,17 @@ Prometheus, served at `/metrics` on the ops port.
 |---|---|---|---|
 | `ghmirror_archive_refs_created_total` | counter | | Archive refs created for tips upstream overwrote or deleted. |
 | `ghmirror_archive_refs_expired_total` | counter | | Archive refs deleted because they are older than the retention window. |
+| `ghmirror_auth_failures_total` | counter | `kind` | Refused authentication attempts by kind (callback, credential, session, csrf, rate_limited). |
 | `ghmirror_git_command_duration_seconds` | histogram | `command`, `outcome` | Duration of git child processes by git command and outcome (ok, error, canceled). |
+| `ghmirror_http_request_duration_seconds` | histogram | `route` | Duration of requests on the public port by route template. |
+| `ghmirror_http_requests_total` | counter | `route`, `code` | Requests on the public port by route template and status code. |
 | `ghmirror_maintenance_runs_total` | counter | `outcome` | Repository maintenance runs by outcome (ok, error). |
 | `ghmirror_recovery_removed_files_total` | counter | `kind` | Stale files removed by crash recovery, by kind (lock, tmp, repo_tmp). |
 | `ghmirror_retention_reclaimed_bytes_total` | counter | | Disk bytes reclaimed by repacking after archive refs expired. |
 | `ghmirror_snapshot_appends_total` | counter | | Commits appended to repository snapshot logs. |
 | `ghmirror_sync_ref_changes_total` | counter | `kind` | Live ref changes applied by sync, by kind (create, update, force, delete). |
+| `ghmirror_upload_pack_in_flight` | gauge | | Smart-HTTP git children currently running. |
+| `ghmirror_upload_pack_requests_total` | counter | `outcome` | Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden). |
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never
