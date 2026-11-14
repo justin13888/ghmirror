@@ -2,10 +2,10 @@
 package main
 
 import (
-	"fmt"
+	"os"
 
+	"github.com/justin13888/ghmirror/internal/cli"
 	"github.com/justin13888/ghmirror/internal/gitx"
-	"github.com/justin13888/ghmirror/internal/version"
 )
 
 func main() {
@@ -13,5 +13,5 @@ func main() {
 	// the prompt and exits here, before anything else starts.
 	gitx.AskpassMain()
 
-	fmt.Println("ghmirror", version.String())
+	os.Exit(cli.Main(os.Args, os.Stdin, os.Stdout, os.Stderr, os.Environ()))
 }
