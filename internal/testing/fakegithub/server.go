@@ -147,8 +147,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	rec.Header().Set("X-RateLimit-Remaining", strconv.Itoa(RateLimitRemaining))
 	switch endpoint {
+	case App:
+		s.app(rec, r, f)
 	case Installations:
-		s.listInstallations(rec, r, page)
+		s.listInstallations(rec, r, page, f)
 	case AccessTokens:
 		s.createToken(rec, r, installID)
 	case Repositories:
@@ -162,6 +164,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 func route(r *http.Request) (endpoint string, installationID int64) {
 	path := r.URL.Path
 	switch {
+	case r.Method == http.MethodGet && path == App:
+		return App, 0
 	case r.Method == http.MethodGet && path == Installations:
 		return Installations, 0
 	case r.Method == http.MethodGet && path == Repositories:
@@ -247,14 +251,35 @@ func (s *Server) requireJWT(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// pageOf returns the slice of items a page holds.
-func pageOf[T any](items []T, r *http.Request, page int) []T {
+// pageOf returns the slice of items a page holds and, like GitHub, names
+// the next page in a Link header when there is one.
+func pageOf[T any](w http.ResponseWriter, items []T, r *http.Request, page int) []T {
 	per := queryInt(r, "per_page", 30)
 	start := min((page-1)*per, len(items))
-	return items[start:min(start+per, len(items))]
+	end := min(start+per, len(items))
+	if end < len(items) {
+		q := r.URL.Query()
+		q.Set("page", strconv.Itoa(page+1))
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?%s>; rel="next"`, r.Host, r.URL.Path, q.Encode()))
+	}
+	return items[start:end]
 }
 
-func (s *Server) listInstallations(w http.ResponseWriter, r *http.Request, page int) {
+// app answers GET /app.
+func (s *Server) app(w http.ResponseWriter, r *http.Request, f *Fault) {
+	if !s.requireJWT(w, r) {
+		return
+	}
+	s.mu.Lock()
+	count := len(s.order)
+	s.mu.Unlock()
+	if f != nil {
+		count += f.TotalCountDelta
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": AppID, "slug": "ghmirror-fake", "installations_count": count})
+}
+
+func (s *Server) listInstallations(w http.ResponseWriter, r *http.Request, page int, f *Fault) {
 	if !s.requireJWT(w, r) {
 		return
 	}
@@ -278,7 +303,11 @@ func (s *Server) listInstallations(w http.ResponseWriter, r *http.Request, page 
 		all = append(all, it)
 	}
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, pageOf(all, r, page))
+	items := pageOf(w, all, r, page)
+	if f != nil {
+		items = items[:max(len(items)-f.OmitLast, 0)]
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request, installationID int64) {
@@ -330,7 +359,7 @@ func (s *Server) listRepositories(w http.ResponseWriter, r *http.Request, page i
 		return
 	}
 	total := len(all)
-	items := pageOf(all, r, page)
+	items := pageOf(w, all, r, page)
 	if f != nil {
 		total += f.TotalCountDelta
 		items = items[:max(len(items)-f.OmitLast, 0)]

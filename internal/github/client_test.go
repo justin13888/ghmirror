@@ -141,8 +141,8 @@ func TestListings(t *testing.T) {
 	}
 }
 
-// 1,000 repositories cost ten listing pages, one installation page and one
-// token.
+// 1,000 repositories cost ten listing pages, the App, one installation page
+// and one token.
 func TestListingCallBudget(t *testing.T) {
 	e := newEnv(t)
 	e.fill(1, 1, 1000)
@@ -154,8 +154,8 @@ func TestListingCallBudget(t *testing.T) {
 	if err != nil || len(repos) != 1000 {
 		t.Fatalf("Repositories = %d, %v", len(repos), err)
 	}
-	if n := e.gh.Count(""); n != 12 {
-		t.Errorf("API calls = %d, want 12: %+v", n, e.gh.Calls())
+	if n := e.gh.Count(""); n != 13 {
+		t.Errorf("API calls = %d, want 13: %+v", n, e.gh.Calls())
 	}
 }
 
@@ -213,6 +213,37 @@ func TestIncompleteListingIsAnError(t *testing.T) {
 		e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.Installations, Page: 2, Status: 503})
 		if insts, err := e.c.Installations(context.Background()); err == nil || insts != nil {
 			t.Fatalf("Installations = %d, %v", len(insts), err)
+		}
+		// The installation listing is checked against GET /app, and a page
+		// that looks short does not end it.
+		for name, f := range map[string]fakegithub.Fault{
+			"count too high":   {Endpoint: fakegithub.App, TotalCountDelta: 1},
+			"count too low":    {Endpoint: fakegithub.App, TotalCountDelta: -1},
+			"short first page": {Endpoint: fakegithub.Installations, Page: 1, OmitLast: 1},
+			"empty first page": {Endpoint: fakegithub.Installations, Page: 1, OmitLast: 100},
+			"short last page":  {Endpoint: fakegithub.Installations, Page: 2, OmitLast: 1},
+		} {
+			e.gh.ResetCalls()
+			e.gh.Inject(f)
+			insts, err := e.c.Installations(context.Background())
+			if !errors.Is(err, ErrIncomplete) || insts != nil {
+				t.Errorf("%s: %d installations, %v", name, len(insts), err)
+			}
+			if n := e.gh.Count(fakegithub.Installations); n != 2 {
+				t.Errorf("%s: %d pages requested, want both", name, n)
+			}
+		}
+		if insts, err := e.c.Installations(context.Background()); err != nil || len(insts) != 120 {
+			t.Fatalf("without faults: %d, %v", len(insts), err)
+		}
+		if _, err := decodeInstallations([]byte("[]")); err != nil {
+			t.Fatal(err)
+		}
+		for _, body := range []string{`{}`, `{"installations_count": -1}`, `[]`} {
+			e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.App, Garbage: true})
+			if _, err := e.c.Installations(context.Background()); err == nil {
+				t.Errorf("a garbage /app body (%s) was accepted", body)
+			}
 		}
 		var apiErr *APIError
 		_, err := e.c.Repositories(context.Background(), 999)

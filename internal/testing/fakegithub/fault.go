@@ -4,6 +4,7 @@ import "net/http"
 
 // Endpoint templates, as the client labels them.
 const (
+	App           = "/app"
 	Installations = "/app/installations"
 	AccessTokens  = "/app/installations/{id}/access_tokens" //nolint:gosec // G101: an endpoint template, not a credential
 	Repositories  = "/installation/repositories"
@@ -23,13 +24,17 @@ type Fault struct {
 	// Header.
 	Status int
 	Header map[string]string
+	// Message is the "message" of the Status answer's body; a generic one
+	// when empty.
+	Message string
 	// Hang holds the request until the client gives up (a timeout).
 	Hang bool
 	// Drop closes the connection in the middle of the response body.
 	Drop bool
-	// TotalCountDelta is added to total_count of a repositories page.
+	// TotalCountDelta is added to total_count of a repositories page, or
+	// to installations_count of GET /app.
 	TotalCountDelta int
-	// OmitLast leaves that many repositories off the end of the page while
+	// OmitLast leaves that many entries off the end of a listing page while
 	// total_count stays what it was.
 	OmitLast int
 	// Garbage answers 200 with a body that is not the documented JSON.
@@ -95,7 +100,11 @@ func (f *Fault) interrupt(w http.ResponseWriter, r *http.Request) bool {
 		for k, v := range f.Header {
 			w.Header().Set(k, v)
 		}
-		writeJSON(w, f.Status, map[string]string{"message": "injected fault"})
+		msg := f.Message
+		if msg == "" {
+			msg = "injected fault"
+		}
+		writeJSON(w, f.Status, map[string]string{"message": msg})
 		return true
 	case f.Garbage:
 		w.WriteHeader(http.StatusOK)

@@ -77,10 +77,10 @@ func (c *Client) token(ctx context.Context, installationID int64, stale string, 
 	if e.failed != nil && now.Sub(e.failedAt) < mintRetryAfter && !now.Before(e.failedAt) {
 		return "", e.failed
 	}
-	body, err := c.appCall(ctx, http.MethodPost, epAccessTokens,
+	out, err := c.appCall(ctx, http.MethodPost, epAccessTokens,
 		"/app/installations/"+strconv.FormatInt(installationID, 10)+"/access_tokens")
 	if err == nil {
-		e.token, e.expires, err = decodeToken(body)
+		e.token, e.expires, err = decodeToken(out.body)
 	}
 	if err != nil {
 		e.token, e.expires = "", time.Time{}
