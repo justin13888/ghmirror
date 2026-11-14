@@ -91,8 +91,11 @@ func (m MinFree) Below(freeBytes, totalBytes uint64) bool {
 type key struct {
 	name     string
 	required bool
-	def      string
-	set      func(c *Config, v string) error
+	// list marks the comma-separated settings, which YAML may give as a
+	// sequence.
+	list bool
+	def  string
+	set  func(c *Config, v string) error
 }
 
 func (k key) env() string { return EnvPrefix + strings.ToUpper(k.name) }
@@ -106,8 +109,8 @@ var keys = []key{
 	{name: "oidc_client_id", required: true, set: func(c *Config, v string) error { c.OIDCClientID = v; return nil }},
 	{name: "oidc_client_secret_file", set: func(c *Config, v string) error { c.OIDCClientSecretFile = v; return nil }},
 	{name: "data_dir", def: "/data", set: func(c *Config, v string) (err error) { c.DataDir, err = parseDir(v); return }},
-	{name: "include", def: "*/*", set: func(c *Config, v string) (err error) { c.Include, err = parseGlobs(v); return }},
-	{name: "exclude", set: func(c *Config, v string) (err error) { c.Exclude, err = parseGlobs(v); return }},
+	{name: "include", list: true, def: "*/*", set: func(c *Config, v string) (err error) { c.Include, err = parseGlobs(v); return }},
+	{name: "exclude", list: true, set: func(c *Config, v string) (err error) { c.Exclude, err = parseGlobs(v); return }},
 	{name: "skip_archived", def: "false", set: func(c *Config, v string) (err error) { c.SkipArchived, err = parseBool(v); return }},
 	{name: "skip_forks", def: "false", set: func(c *Config, v string) (err error) { c.SkipForks, err = parseBool(v); return }},
 	{name: "poll_interval", def: "2m", set: func(c *Config, v string) (err error) { c.PollInterval, err = parsePollInterval(v); return }},

@@ -39,9 +39,9 @@ func parseYAML(data []byte) (values map[string]string, err error) {
 	if root.Kind != yaml.MappingNode {
 		return nil, errors.New("the file must be a mapping of setting names to values")
 	}
-	known := map[string]bool{}
+	known := map[string]key{}
 	for _, k := range keys {
-		known[k.name] = true
+		known[k.name] = k
 	}
 	var unknown []string
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -50,14 +50,15 @@ func parseYAML(data []byte) (values map[string]string, err error) {
 			return nil, fmt.Errorf("line %d: setting names must be plain strings", k.Line)
 		}
 		name := k.Value
-		if !known[name] {
+		spec, ok := known[name]
+		if !ok {
 			unknown = append(unknown, name)
 			continue
 		}
 		if _, dup := values[name]; dup {
 			return nil, fmt.Errorf("line %d: %s is set twice", k.Line, name)
 		}
-		text, err := yamlValue(v)
+		text, err := yamlValue(v, spec.list)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %s: %w", v.Line, name, err)
 		}
@@ -70,9 +71,10 @@ func parseYAML(data []byte) (values map[string]string, err error) {
 	return values, nil
 }
 
-// yamlValue flattens a scalar, or a list of scalars, to the string form the
-// environment would carry.
-func yamlValue(n *yaml.Node) (string, error) {
+// yamlValue flattens a scalar to the string form the environment would
+// carry. A sequence of scalars is accepted for the list settings only:
+// anywhere else it would silently become a comma-joined string.
+func yamlValue(n *yaml.Node, list bool) (string, error) {
 	switch n.Kind {
 	case yaml.ScalarNode:
 		if n.Tag == "!!null" {
@@ -80,6 +82,9 @@ func yamlValue(n *yaml.Node) (string, error) {
 		}
 		return n.Value, nil
 	case yaml.SequenceNode:
+		if !list {
+			return "", errors.New("must be a single value, not a list")
+		}
 		parts := make([]string, 0, len(n.Content))
 		for _, item := range n.Content {
 			if item.Kind != yaml.ScalarNode || item.Tag == "!!null" {
@@ -92,6 +97,9 @@ func yamlValue(n *yaml.Node) (string, error) {
 		}
 		return strings.Join(parts, ","), nil
 	default:
-		return "", errors.New("must be a plain value or a list of plain values")
+		if list {
+			return "", errors.New("must be a plain value or a list of plain values")
+		}
+		return "", errors.New("must be a plain value")
 	}
 }
