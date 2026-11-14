@@ -24,6 +24,11 @@ jobs:
             ~/.cache/go-build
           key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
           restore-keys: go-${{ runner.os }}-
+      # The Kubernetes and CRD schemas chart:validate downloads.
+      - uses: actions/cache@v5
+        with:
+          path: .cache/kubeconform
+          key: kubeconform-${{ hashFiles('scripts/chart.sh') }}
       - run: mise run check
 
   commits:

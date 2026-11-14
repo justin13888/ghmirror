@@ -13,13 +13,23 @@ chart=charts/ghmirror
 # newest one the pinned kubectl and k3s match.
 kube_versions="${KUBE_VERSIONS:-1.29.0 1.37.0}"
 
-# Built-in kinds are validated against the Kubernetes OpenAPI schemas
-# kubeconform downloads by default. The three custom resources the chart can
-# render (HTTPRoute, ServiceMonitor, PrometheusRule) are validated against
-# the schemas the datreeio CRDs catalog generates from the upstream CRDs,
-# pinned to a commit. No kind is skipped and missing schemas are an error.
+# Every object is validated, in two passes, because kubeconform does not
+# remember that a schema location lacks a kind and would ask it again on
+# every run:
+#   - built-in kinds against the Kubernetes OpenAPI schemas kubeconform
+#     downloads by default;
+#   - the three custom resources the chart can render against the schemas the
+#     datreeio CRDs catalog generates from the upstream CRDs, pinned to a
+#     commit.
+# A kind in neither list is checked by both passes and fails the second one,
+# so nothing is ever skipped silently; missing schemas are an error.
+crd_kinds="HTTPRoute,ServiceMonitor,PrometheusRule"
+builtin_kinds="StatefulSet,Service,ServiceAccount,Ingress,NetworkPolicy"
 crd_catalog_ref=89c736bdde38b5fecd0f8436ec5f3aa3679a3b86
 crd_schemas="https://raw.githubusercontent.com/datreeio/CRDs-catalog/${crd_catalog_ref}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+
+# Downloaded schemas are kept, so a second run needs no network.
+schema_cache="${KUBECONFORM_CACHE:-.cache/kubeconform}"
 
 case "${1:-}" in
   lint)
@@ -29,12 +39,22 @@ case "${1:-}" in
     done
     ;;
   validate)
+    mkdir -p "$schema_cache"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    rendered="$tmp/rendered.yaml" # kubeconform only reads .yaml and .json files
     for values in "$chart"/ci/*-values.yaml; do
       for version in $kube_versions; do
         echo "chart: validate $values against Kubernetes $version"
-        helm template ghmirror "$chart" --namespace ghmirror --kube-version "$version" --values "$values" |
-          kubeconform -strict -summary -kubernetes-version "$version" \
-            -schema-location default -schema-location "$crd_schemas"
+        helm template ghmirror "$chart" --namespace ghmirror --kube-version "$version" --values "$values" >"$rendered"
+        kubeconform -strict -summary -cache "$schema_cache" -kubernetes-version "$version" \
+          -skip "$crd_kinds" "$rendered" | tee "$tmp/summary"
+        if ! grep -Eq "Valid: [1-9]" "$tmp/summary"; then
+          echo "chart: nothing was validated" >&2
+          exit 1
+        fi
+        kubeconform -strict -summary -cache "$schema_cache" -schema-location "$crd_schemas" \
+          -skip "$builtin_kinds" "$rendered"
       done
     done
     ;;
