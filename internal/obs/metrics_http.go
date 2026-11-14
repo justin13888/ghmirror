@@ -18,6 +18,9 @@ type HTTPMetrics struct {
 	UploadPackInFlight prometheus.Gauge
 	// AuthFailures counts refused authentication attempts by kind (auth).
 	AuthFailures *prometheus.CounterVec
+	// RenderFallbacks counts READMEs and files shown as plain text because
+	// rendering was refused, busy or too slow (web).
+	RenderFallbacks *prometheus.CounterVec
 }
 
 func (m *Metrics) registerHTTP() {
@@ -32,6 +35,8 @@ func (m *Metrics) registerHTTP() {
 		"Smart-HTTP git children currently running.")
 	m.AuthFailures = m.counterVec("ghmirror_auth_failures_total",
 		"Refused authentication attempts by kind (callback, credential, session, csrf, rate_limited).", "kind")
+	m.RenderFallbacks = m.counterVec("ghmirror_render_fallbacks_total",
+		"READMEs and files shown as plain text because rendering was refused, busy or over its time budget, by kind (markdown, highlight).", "kind")
 }
 
 // touchHTTP gives every HTTP metric a sample, for the catalog test.
@@ -41,4 +46,5 @@ func (m *Metrics) touchHTTP() {
 	m.UploadPack.WithLabelValues("ok").Inc()
 	m.UploadPackInFlight.Set(1)
 	m.AuthFailures.WithLabelValues("credential").Inc()
+	m.RenderFallbacks.WithLabelValues("markdown").Inc()
 }

@@ -74,6 +74,7 @@ restarted as the writer.
 | `ghmirror_auth_failures_total` | counter | `kind` | Refused authentication attempts by kind (callback, credential, session, csrf, rate_limited). |
 | `ghmirror_http_requests_total` | counter | `route`, `code` | Requests on the public port by route template and status code. |
 | `ghmirror_http_request_duration_seconds` | histogram | `route` | Duration of requests on the public port by route template. |
+| `ghmirror_render_fallbacks_total` | counter | `kind` | READMEs and files shown as plain text because rendering was refused, busy or over its time budget, by kind (markdown, highlight). |
 | `ghmirror_upload_pack_in_flight` | gauge | | Smart-HTTP git children currently running. |
 | `ghmirror_upload_pack_requests_total` | counter | `outcome` | Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden). |
 

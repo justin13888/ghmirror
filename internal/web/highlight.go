@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"html/template"
 	"time"
 
@@ -28,23 +29,54 @@ var codeFormatter = chromahtml.New(
 	chromahtml.WithLinkableLineNumbers(true, "L"),
 )
 
-// highlight renders source with line numbers, coloured by the lexer the
-// file name selects when the file is small enough and the lexer finishes
-// in time, plain otherwise.
-func highlight(name string, data []byte) template.HTML {
+const (
+	// maxNumberedLines is the most lines printed with per-line markup (a
+	// number, an anchor, token spans). Each line costs over a hundred
+	// bytes of HTML whatever it holds, so a file of nothing but newlines
+	// would otherwise grow a hundredfold on its way to the browser.
+	maxNumberedLines = 20000
+	// A file with more than sparseLines lines averaging under
+	// sparseLineBytes is mostly line breaks: the same amplification, below
+	// the line cap.
+	sparseLines     = 2000
+	sparseLineBytes = 16
+)
+
+// numberable reports whether a file is printed with per-line markup.
+func numberable(data []byte) bool {
+	lines := bytes.Count(data, []byte{'\n'}) + 1
+	return lines <= maxNumberedLines && (lines <= sparseLines || len(data)/lines >= sparseLineBytes)
+}
+
+// plainPre is the source escaped in one <pre>: output the size of its
+// input.
+func plainPre(data []byte) template.HTML {
+	return template.HTML(`<pre class="plain">` + template.HTMLEscapeString(string(data)) + "</pre>") //nolint:gosec // G203: escaped just here
+}
+
+// code renders a file for the blob page: highlighted when it is small
+// enough, a lexer exists for its name and a render slot is free and
+// finishes in time; numbered plain text otherwise; and one plain block when
+// numbering it would multiply its size.
+func (h *Handler) code(ctx context.Context, name string, data []byte) template.HTML {
+	if !numberable(data) {
+		return plainPre(data)
+	}
 	source := string(data)
-	if len(data) <= maxHighlight {
-		if lexer := lexers.Match(name); lexer != nil {
-			if out, ok := format(chroma.Coalesce(lexer), source, time.Now().Add(highlightBudget)); ok {
-				return out
-			}
+	if lexer := lexers.Match(name); lexer != nil && len(data) <= maxHighlight {
+		out, ok := h.renders.run(ctx, renderHighlightKind, func() template.HTML {
+			html, _ := format(chroma.Coalesce(lexer), source, time.Now().Add(highlightBudget))
+			return html
+		})
+		if ok && out != "" {
+			return out
 		}
 	}
+	// The plain lexer is one token per line: linear, no expressions.
 	if out, ok := format(lexers.Fallback, source, time.Time{}); ok {
 		return out
 	}
-	// Not reachable with the plain lexer; still never lose the content.
-	return template.HTML("<pre>" + template.HTMLEscapeString(source) + "</pre>") //nolint:gosec // G203: escaped just here
+	return plainPre(data)
 }
 
 // format tokenises and renders; ok is false when the lexer failed or ran

@@ -8,31 +8,15 @@ import (
 	"time"
 )
 
-// pageRoutes is every HTML route of docs/spec.md section 7, plus paths
-// that merely look static or public.
-func pageRoutes(e *env) []string {
-	return []string{
-		"/", "/?q=widget", "/-/status",
-		"/Acme/Widget", "/Acme/Widget~1",
-		"/Acme/Widget/-/tree/main/src", "/Acme/Widget/-/tree/" + e.tip,
-		"/Acme/Widget/-/blob/main/src/main.go", "/Acme/Widget/-/raw/main/src/main.go",
-		"/Acme/Widget/-/commits/main", "/Acme/Widget/-/commit/" + e.tip,
-		"/Acme/Widget/-/refs", "/Acme/Widget/-/history", "/Acme/Widget/-/snapshot/1767225610",
-		"/Acme/Widget/-/bundle?at=2026-01-01T00:00:10Z",
-		// Not the stylesheet and not a sign-in route, whatever they look like.
-		"/static/", "/static/../Acme/Widget", "/static/style.css/../../Acme/Widget/-/raw/main/README.md",
-		"/static/Acme/Widget", "/auth/", "/auth/../Acme/Widget", "/auth/login/../../Acme/Widget/-/raw/main/README.md",
-		"/favicon.ico", "/robots.txt", "/Acme/Widget.git",
+// targets lists the request targets of GET examples.
+func targets(examples []example) []string {
+	var out []string
+	for _, ex := range examples {
+		if ex.method == http.MethodGet {
+			out = append(out, ex.target)
+		}
 	}
-}
-
-// gitRoutes are the two smart-HTTP endpoints, in both spellings.
-var gitRoutes = []struct{ method, target string }{
-	{http.MethodGet, "/Acme/Widget.git/info/refs?service=git-upload-pack"},
-	{http.MethodGet, "/Acme/Widget/info/refs?service=git-upload-pack"},
-	{http.MethodGet, "/acme/widget~1.git/info/refs?service=git-upload-pack"},
-	{http.MethodPost, "/Acme/Widget.git/git-upload-pack"},
-	{http.MethodPost, "/Acme/Widget/git-upload-pack"},
+	return out
 }
 
 // refusedPage asserts a page request was sent to sign in (or, when it is
@@ -73,7 +57,7 @@ func leaks(t *testing.T, what string, p page) {
 			t.Errorf("%s: header %s contains repository content", what, name)
 		}
 	}
-	if p.Header.Get("X-Content-Type-Options") != "nosniff" || p.Header.Get("Content-Security-Policy") == "" ||
+	if p.Header.Get("X-Content-Type-Options") != "nosniff" || p.Header.Get("Content-Security-Policy") != specCSP ||
 		p.Header.Get("Referrer-Policy") != "same-origin" {
 		t.Errorf("%s: security headers missing: %v", what, p.Header)
 	}
@@ -98,7 +82,13 @@ func flip(token string) string {
 // better than none.
 func TestAcceptance_AuthRequired(t *testing.T) {
 	e := newEnv(t)
-	routes := pageRoutes(e)
+	// From the route table: every route behind a session (real is those
+	// that serve a page, routes adds everything that falls to the
+	// catch-all), and every route behind a credential.
+	served, other := routesWith(t, e, AccessSession)
+	real := targets(served)
+	routes := append(targets(served), targets(other)...)
+	gitRoutes, _ := routesWith(t, e, AccessCredential)
 
 	t.Run("anonymous", func(t *testing.T) {
 		for _, target := range routes {
@@ -153,7 +143,7 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 	// The tokens are good: what follows is refused for being wrong, not
 	// because the routes are broken.
 	t.Run("authenticated", func(t *testing.T) {
-		for _, target := range routes[:15] {
+		for _, target := range real {
 			if p := e.raw(http.MethodGet, target, cookie(session)); p.Status != http.StatusOK {
 				t.Errorf("%s with a session: status %d", target, p.Status)
 			}
@@ -193,7 +183,7 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 			"garbage":                   "ghm_aaaa.bbbb",
 		}
 		for name, value := range badSessions {
-			for _, target := range routes[:15] {
+			for _, target := range real {
 				refusedPage(t, name+" on "+target, http.MethodGet, e.raw(http.MethodGet, target, cookie(value)), true)
 			}
 		}
@@ -206,14 +196,14 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 		for _, r := range gitRoutes {
 			refusedGit(t, "session cookie on "+r.target, e.raw(r.method, r.target, cookie(session)), false)
 		}
-		for _, target := range routes[:15] {
+		for _, target := range real {
 			refusedPage(t, "credential on "+target, http.MethodGet, e.raw(http.MethodGet, target, basic(cred)), false)
 		}
 	})
 
 	t.Run("expired", func(t *testing.T) {
 		e.Clock.Advance(12*time.Hour + time.Second)
-		for _, target := range routes[:15] {
+		for _, target := range real {
 			refusedPage(t, "expired session on "+target, http.MethodGet, e.raw(http.MethodGet, target, cookie(session)), true)
 		}
 		// The credential outlives the session, to its own limit.

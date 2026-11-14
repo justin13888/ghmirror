@@ -74,7 +74,7 @@ func (h *Handler) blob(w http.ResponseWriter, r *http.Request, rc *repoCtx, rest
 	case entry.Mode == modeSymlink:
 		view.SymlinkTo = string(blob.Data)
 	default:
-		view.Code = highlight(entry.Name, blob.Data)
+		view.Code = h.code(ctx, entry.Name, blob.Data)
 	}
 	h.render(w, r, http.StatusOK, "blob", page{
 		Title: p + " · " + rc.row.FullName, Repo: rc.head(), Tab: "code", Data: view,

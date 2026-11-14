@@ -13,7 +13,6 @@ import (
 
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/testing/fakeoidc"
-	"github.com/justin13888/ghmirror/internal/web"
 )
 
 // A browser that opens a deep link is sent through the identity provider
@@ -30,7 +29,7 @@ func TestSignInRoundTrip(t *testing.T) {
 	if !strings.Contains(p.Body, "Ada &lt;Lovelace&gt;") {
 		t.Error("the page does not show who is signed in")
 	}
-	if p.Header.Get("Content-Security-Policy") != web.ContentSecurityPolicy {
+	if p.Header.Get("Content-Security-Policy") != specCSP {
 		t.Errorf("CSP = %q", p.Header.Get("Content-Security-Policy"))
 	}
 	// The sign-in pages and the stylesheet are the only things served
@@ -38,7 +37,7 @@ func TestSignInRoundTrip(t *testing.T) {
 	anon := e.browser()
 	for _, public := range []string{"/static/style.css", "/auth/credential"} {
 		got := anon.get(public)
-		if got.Header.Get("Content-Security-Policy") != web.ContentSecurityPolicy || got.Header.Get("X-Content-Type-Options") != "nosniff" {
+		if got.Header.Get("Content-Security-Policy") != specCSP || got.Header.Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: security headers missing", public)
 		}
 	}

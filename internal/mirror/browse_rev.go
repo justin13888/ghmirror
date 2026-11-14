@@ -30,8 +30,11 @@ var (
 const (
 	// browseTimeout bounds the plumbing commands behind one page.
 	browseTimeout = 30 * time.Second
-	// streamTimeout bounds sending one whole blob to a client.
-	streamTimeout = 30 * time.Minute
+	// streamTimeout bounds sending one whole blob to a client. It is long
+	// on purpose: what ends a download that is not making progress is the
+	// writer's stall deadline, not a budget a large file on a slow link
+	// would run out of.
+	streamTimeout = 6 * time.Hour
 	// maxBrowseOutput caps listings (refs, trees, logs) held in memory.
 	maxBrowseOutput = 16 << 20
 	// maxPathLen is the longest path or revision spec accepted.

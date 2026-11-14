@@ -32,6 +32,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// specCSP is the policy docs/spec/07-http.md promises, spelled out: the
+// tests must not follow the constant if it is ever loosened.
+const specCSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'"
+
 // secret is in the mirrored repository's file contents, file names, commit
 // messages and a branch name. A response to an unauthenticated request must
 // never contain it.

@@ -1,6 +1,9 @@
 package web
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // Kind is one row of the route table in docs/spec.md section 7.
 type Kind int
@@ -53,6 +56,16 @@ var templates = map[Kind]string{
 	KindHistory:  "/{repo}/-/history",
 	KindSnapshot: "/{repo}/-/snapshot/{unix-ts}",
 	KindBundle:   "/{repo}/-/bundle",
+}
+
+// Templates lists the route templates Parse can yield, sorted.
+func Templates() []string {
+	out := make([]string, 0, len(templates))
+	for _, template := range templates {
+		out = append(out, template)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Template names the route for logs and metrics: a fixed set, never

@@ -48,6 +48,9 @@ type Options struct {
 	Status web.StatusSource
 	// MaxConcurrentGit overrides githttp.DefaultMaxConcurrent.
 	MaxConcurrentGit int
+	// TmpDir holds large upload-pack request bodies while they are
+	// received (datadir.Layout.Tmp); the system's when empty.
+	TmpDir string
 	// OIDCHTTPClient talks to the identity provider; a default with a
 	// timeout when nil.
 	OIDCHTTPClient *http.Client
@@ -59,12 +62,13 @@ type Options struct {
 
 // Server is the handler of the public port.
 type Server struct {
-	auth    *auth.Auth
-	authH   http.Handler
-	static  http.Handler
-	git     *githttp.Handler
-	gitH    http.Handler
-	pagesH  http.Handler
+	auth   *auth.Auth
+	authH  http.Handler
+	static http.Handler
+	git    *githttp.Handler
+	pages  http.Handler
+	// access is the route table (Routes) by template.
+	access  map[string]Access
 	log     *slog.Logger
 	metrics *obs.Metrics
 	tracer  trace.Tracer
@@ -97,21 +101,23 @@ func New(opts Options) (*Server, error) {
 	}
 	s.authH = s.auth.Handler()
 	s.git, err = githttp.New(githttp.Options{
-		State: opts.State, Mirror: opts.Mirror, Git: opts.Git,
+		State: opts.State, Mirror: opts.Mirror, Git: opts.Git, TmpDir: opts.TmpDir,
 		MaxConcurrent: opts.MaxConcurrentGit, Logger: s.log, Metrics: s.metrics,
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.gitH = s.auth.RequireCredential(s.git)
-	pages, err := web.New(web.Options{
+	s.pages, err = web.New(web.Options{
 		PublicURL: opts.PublicURL, State: opts.State, Mirror: opts.Mirror, Status: opts.Status,
-		Viewer: viewer, Clock: opts.Clock, Logger: s.log,
+		Viewer: viewer, Clock: opts.Clock, Logger: s.log, Metrics: s.metrics,
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.pagesH = s.auth.RequireSession(pages)
+	s.access = map[string]Access{}
+	for _, info := range Routes() {
+		s.access[info.Template] = info.Access
+	}
 	return s, nil
 }
 
@@ -156,6 +162,9 @@ func NewHTTPServer(addr string, handler http.Handler, logger *slog.Logger) *http
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+		// Without this net/http answers "OPTIONS *" itself, around the
+		// handler and so without its headers, logging and metrics.
+		DisableGeneralOptionsHandler: true,
+		ErrorLog:                     slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 }

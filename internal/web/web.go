@@ -25,9 +25,25 @@ import (
 // stylesheet and images loads, nothing scripts, nothing frames us.
 const ContentSecurityPolicy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'"
 
-// maxConcurrentBundles is how many bundle downloads are assembled at once;
-// further requests are asked to come back.
-const maxConcurrentBundles = 4
+const (
+	// maxConcurrentBundles is how many bundle downloads are assembled at
+	// once; further requests are asked to come back.
+	maxConcurrentBundles = 4
+	// maxConcurrentPages is how many repository pages are built at once.
+	// Each runs a handful of short git children (and a commit page a diff
+	// of up to ten seconds), so this bounds the git processes the browser
+	// can cause, whoever asks and however often.
+	maxConcurrentPages = 16
+	// maxConcurrentDownloads is how many raw files stream at once. They
+	// are counted apart from pages: a slow download must not keep people
+	// from browsing.
+	maxConcurrentDownloads = 8
+	// pageSlotWait is how long a request waits for a slot before it is
+	// asked to come back.
+	pageSlotWait = 3 * time.Second
+	// busyRetryAfter is the Retry-After of that answer, in seconds.
+	busyRetryAfter = "5"
+)
 
 // SetSecurityHeaders puts the headers every response on the public port
 // carries.
@@ -74,9 +90,10 @@ type Options struct {
 	// read-only replica): the page then shows the state DB's counts only.
 	Status StatusSource
 	// Viewer returns the signed-in user of a request, if any.
-	Viewer func(*http.Request) (Viewer, bool)
-	Clock  clock.Clock
-	Logger *slog.Logger
+	Viewer  func(*http.Request) (Viewer, bool)
+	Clock   clock.Clock
+	Logger  *slog.Logger
+	Metrics *obs.Metrics
 }
 
 // Handler serves the HTML routes.
@@ -92,6 +109,12 @@ type Handler struct {
 	// bundles bounds concurrent bundle downloads: each packs a whole
 	// repository.
 	bundles chan struct{}
+	// pages and downloads bound the requests that run git children.
+	pageSlots chan struct{}
+	downloads chan struct{}
+	pageWait  time.Duration
+	renders   *renderPool
+	metrics   *obs.Metrics
 }
 
 // New validates the options and parses the embedded templates.
@@ -107,8 +130,14 @@ func New(opts Options) (*Handler, error) {
 		publicURL: strings.TrimSuffix(opts.PublicURL, "/"),
 		state:     opts.State, mirror: opts.Mirror, status: opts.Status, viewer: opts.Viewer,
 		clock: opts.Clock, log: opts.Logger, pages: pages,
-		bundles: make(chan struct{}, maxConcurrentBundles),
+		bundles:   make(chan struct{}, maxConcurrentBundles),
+		pageSlots: make(chan struct{}, maxConcurrentPages), downloads: make(chan struct{}, maxConcurrentDownloads),
+		pageWait: pageSlotWait, metrics: opts.Metrics,
 	}
+	if h.metrics == nil {
+		h.metrics = obs.NewMetrics()
+	}
+	h.renders = newRenderPool(func(kind string) { h.metrics.RenderFallbacks.WithLabelValues(kind).Inc() })
 	if h.clock == nil {
 		h.clock = clock.System{}
 	}
@@ -160,12 +189,29 @@ func (h *Handler) repoRoute(w http.ResponseWriter, r *http.Request, route Route)
 		return
 	}
 	if route.Kind == KindRepo {
+		if rc.repo != nil {
+			if !h.acquire(w, r, h.pageSlots) {
+				return
+			}
+			defer func() { <-h.pageSlots }()
+		}
 		h.summary(w, r, rc)
 		return
 	}
 	if rc.repo == nil {
 		h.noData(w, r, rc, http.StatusNotFound)
 		return
+	}
+	// Bundles have their own, smaller, bound.
+	if route.Kind != KindBundle {
+		slots := h.pageSlots
+		if route.Kind == KindRaw {
+			slots = h.downloads
+		}
+		if !h.acquire(w, r, slots) {
+			return
+		}
+		defer func() { <-slots }()
 	}
 	switch route.Kind {
 	case KindTree:
@@ -189,6 +235,29 @@ func (h *Handler) repoRoute(w http.ResponseWriter, r *http.Request, route Route)
 	default:
 		h.notFound(w, r)
 	}
+}
+
+// acquire takes a slot, waiting briefly when all are in use. When it
+// reports false the request has been answered: 503 with Retry-After, or
+// nothing if the client is gone.
+func (h *Handler) acquire(w http.ResponseWriter, r *http.Request, slots chan struct{}) bool {
+	select {
+	case slots <- struct{}{}:
+		return true
+	default:
+	}
+	timer := time.NewTimer(h.pageWait)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return true
+	case <-r.Context().Done():
+		return false
+	case <-timer.C:
+	}
+	w.Header().Set("Retry-After", busyRetryAfter)
+	h.fail(w, r, http.StatusServiceUnavailable, "Busy", "The mirror is busy with other requests. Try again in a moment.")
+	return false
 }
 
 // repoCtx is a resolved repository: its state row, its mirror when there

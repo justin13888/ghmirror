@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,7 +73,15 @@ func TestAcceptance_ReadOnly(t *testing.T) {
 	})
 
 	t.Run("other services", func(t *testing.T) {
-		for _, target := range notUploadPack {
+		refused, _ := routesWith(t, e, AccessRefused)
+		all := append(targets(refused), notUploadPack...)
+		for _, target := range all {
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+			if got := e.srv.classify(r); e.srv.access[got.template] != AccessRefused {
+				t.Errorf("%s is routed to %q, which is not the refusal", target, got.template)
+			}
+		}
+		for _, target := range all {
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				for who, header := range map[string]map[string]string{"anonymous": nil, "credential": basic(cred), "session": session} {
 					p := e.raw(method, target, header)

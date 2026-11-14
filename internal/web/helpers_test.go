@@ -13,6 +13,10 @@ import (
 	"github.com/justin13888/ghmirror/internal/testing/fixture"
 )
 
+// specCSP is the policy docs/spec/07-http.md promises, spelled out: the
+// tests must not follow the constant if it is ever loosened.
+const specCSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'"
+
 // TestMain lets the test binary double as the askpass helper the sync
 // engine hands upstream credentials through.
 func TestMain(m *testing.M) {
@@ -132,7 +136,7 @@ var markupProbes = []string{
 func checkResponse(t *testing.T, target string, w *httptest.ResponseRecorder) {
 	t.Helper()
 	header := w.Header()
-	if header.Get("Content-Security-Policy") != ContentSecurityPolicy ||
+	if header.Get("Content-Security-Policy") != specCSP ||
 		header.Get("X-Content-Type-Options") != "nosniff" || header.Get("Referrer-Policy") != "same-origin" {
 		t.Errorf("%s: security headers missing: %v", target, header)
 	}

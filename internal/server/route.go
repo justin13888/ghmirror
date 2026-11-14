@@ -9,8 +9,6 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/justin13888/ghmirror/internal/auth"
-	"github.com/justin13888/ghmirror/internal/githttp"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/web"
 )
@@ -25,36 +23,6 @@ type route struct {
 	// (packs, bundles, raw files); they get no per-request deadline.
 	streams bool
 }
-
-// classify picks the handler, in this order: the sign-in routes, the
-// stylesheet, the git endpoints, then the pages. Only the first two and
-// the fixed refusal of non-upload-pack git services are reachable without
-// authentication, and none of those reads a repository.
-func (s *Server) classify(r *http.Request) route {
-	p := r.URL.Path
-	switch p {
-	case auth.LoginPath, auth.CallbackPath, auth.LogoutPath, auth.CredentialPath:
-		return route{template: p, handler: s.authH}
-	case web.StylesheetPath:
-		return route{template: p, handler: s.static}
-	}
-	if g := githttp.Match(r); g.Kind != githttp.KindNone {
-		if g.Kind == githttp.KindForbidden {
-			// Refused before authentication: the answer is the same fixed
-			// text for every path, and a client is not asked for a
-			// password only to be told no.
-			return route{template: g.Template(), handler: http.HandlerFunc(s.forbidden)}
-		}
-		return route{template: g.Template(), handler: s.gitH, streams: true}
-	}
-	page := web.Parse(p)
-	return route{
-		template: page.Template(), handler: s.pagesH,
-		streams: page.Kind == web.KindRaw || page.Kind == web.KindBundle,
-	}
-}
-
-func (s *Server) forbidden(w http.ResponseWriter, _ *http.Request) { s.git.Forbidden(w) }
 
 // ServeHTTP routes one request and reports it: a span, a log line and the
 // request metrics. Credentials, cookies and query strings are never

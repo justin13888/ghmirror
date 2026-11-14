@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/justin13888/ghmirror/internal/testing/fixture"
 )
@@ -44,7 +43,7 @@ func TestBlobCaps(t *testing.T) {
 		"huge.txt":  strings.Repeat("0123456789abcdef\n", maxBlobShown/17+10),
 		"large.go":  "package large\n" + strings.Repeat("// filler line of a comment\n", maxHighlight/28+10),
 		"small.go":  "package small\n",
-		"README.md": strings.Repeat("too long a readme\n", maxReadme/18+10),
+		"README.md": strings.Repeat("too long a readme\n\n", maxReadme/19+10),
 	})
 	e.Sync(1, e.up)
 
@@ -59,15 +58,6 @@ func TestBlobCaps(t *testing.T) {
 		t.Error("a file over the highlight cap was tokenised")
 	}
 	wantPage(t, "big readme", e.get("/Acme/Widget/-/tree/big"), http.StatusOK, "README is too large")
-
-	// A lexer that runs out of time falls back to plain text.
-	saved := highlightBudget
-	highlightBudget = -time.Second
-	defer func() { highlightBudget = saved }()
-	out := string(highlight("small.go", []byte("package small\n")))
-	if strings.Contains(out, `class="kn"`) || !strings.Contains(out, "package small") {
-		t.Errorf("fallback output: %s", out)
-	}
 }
 
 func TestRaw(t *testing.T) {

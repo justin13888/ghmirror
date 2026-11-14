@@ -159,7 +159,7 @@ func TestStatic(t *testing.T) {
 			r.Header.Set("If-None-Match", etag)
 		}
 		h.ServeHTTP(w, r)
-		if w.Header().Get("Content-Security-Policy") != ContentSecurityPolicy {
+		if w.Header().Get("Content-Security-Policy") != specCSP || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s %s: no security headers", method, target)
 		}
 		return w

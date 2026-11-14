@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"html/template"
 	"net/url"
 	"path"
@@ -24,6 +25,89 @@ var markdown = goldmark.New(goldmark.WithExtensions(
 	extension.Linkify,
 	extension.TaskList,
 ))
+
+const (
+	// maxMarkdown is the largest README rendered as markdown; a larger one
+	// is shown as text. Goldmark's worst cases grow with the square of the
+	// input.
+	maxMarkdown = 64 << 10
+	// maxMarkdownNesting is how deep block quotes and list items, or open
+	// brackets and parentheses within one paragraph, may go before a
+	// document is taken for an attack on the parser rather than prose.
+	maxMarkdownNesting = 32
+)
+
+// markdownHostile reports input shaped to make the parser slow: container
+// markers or unclosed link syntax nested far beyond what writing produces.
+// It errs on the side of refusing; the cost of a refusal is a README shown
+// as text.
+func markdownHostile(src []byte) bool {
+	brackets, parens := 0, 0
+	for line := range bytes.SplitSeq(src, []byte{'\n'}) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			brackets, parens = 0, 0 // inline syntax ends with the paragraph
+			continue
+		}
+		if containerDepth(line) > maxMarkdownNesting {
+			return true
+		}
+		for _, c := range line {
+			switch c {
+			case '[':
+				brackets++
+			case ']':
+				brackets = max(brackets-1, 0)
+			case '(':
+				parens++
+			case ')':
+				parens = max(parens-1, 0)
+			}
+		}
+		if brackets > maxMarkdownNesting || parens > maxMarkdownNesting {
+			return true
+		}
+	}
+	return false
+}
+
+// containerDepth counts the block quote and list markers a line opens
+// with. A line of nothing but markers is a thematic break, not nesting.
+func containerDepth(line []byte) int {
+	depth, i := 0, 0
+	for ; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == ' ' || c == '\t':
+		case c == '>':
+			depth++
+		case (c == '-' || c == '*' || c == '+') && i+1 < len(line) && (line[i+1] == ' ' || line[i+1] == '\t'):
+			depth++
+		default:
+			return depth
+		}
+	}
+	if bytes.IndexByte(line, '>') < 0 {
+		return 0
+	}
+	return depth
+}
+
+// markdown renders a README through the render pool and its cache. It
+// reports false when the document is refused, no slot is free or the
+// render overruns its budget; the caller then shows the text as written.
+func (h *Handler) markdown(ctx context.Context, key string, src []byte, links mdLinks) (template.HTML, bool) {
+	if len(src) > maxMarkdown || markdownHostile(src) {
+		h.renders.fallback(renderMarkdownKind)
+		return "", false
+	}
+	if html, ok := h.renders.cached(key); ok {
+		return html, true
+	}
+	html, ok := h.renders.run(ctx, renderMarkdownKind, func() template.HTML { return renderMarkdown(src, links) })
+	if ok {
+		h.renders.store(key, html)
+	}
+	return html, ok
+}
 
 // mdLinks resolves the links of a markdown file at dir in rev.
 type mdLinks struct {

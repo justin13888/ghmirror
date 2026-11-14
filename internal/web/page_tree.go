@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"path"
@@ -116,7 +117,13 @@ func (h *Handler) readme(ctx context.Context, rc *repoCtx, rev mirror.Rev, dir s
 	case blob.Binary || !utf8.Valid(blob.Data):
 		view.Notice = "This README is not text."
 	case isMarkdown(entry.Name):
-		view.HTML = renderMarkdown(blob.Data, mdLinks{links: rc.links, rev: rev.Name, dir: dir})
+		key := fmt.Sprintf("%d\x00%s\x00%s\x00%s\x00%s", rc.row.ID, rc.links.base, blob.OID, rev.Name, dir)
+		html, ok := h.markdown(ctx, key, blob.Data, mdLinks{links: rc.links, rev: rev.Name, dir: dir})
+		if !ok {
+			view.Text = string(blob.Data) // as written, escaped by the template
+			break
+		}
+		view.HTML = html
 	default:
 		view.Text = string(blob.Data)
 	}
