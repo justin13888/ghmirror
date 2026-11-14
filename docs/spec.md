@@ -61,8 +61,12 @@ protect nothing, and they would pin objects past retention.
 
 Discovery, every cycle: list installations (`GET /app/installations`), then
 each installation's repositories (`GET /installation/repositories`, 100 per
-page). A listing counts only if every page returned 200 and the number of
-collected IDs equals `total_count`; an incomplete listing changes nothing.
+page). A listing counts only if every page returned 200, every page reported
+the same `total_count`, and the number of distinct IDs collected equals it.
+Discovery is all or nothing: if the installation listing or any installation's
+repository listing failed or is incomplete, nothing changes for any repository
+(what one listing lacks may have moved to the installation whose listing
+failed).
 
 - Repositories are tracked by GitHub repo ID. A rename or transfer updates the
   name; the old name keeps resolving while no other repository holds it.
@@ -72,10 +76,25 @@ collected IDs equals `total_count`; an incomplete listing changes nothing.
   earlier keeps its data and is treated like an orphan for retention.
 - A repository absent from 3 consecutive complete listings becomes `orphaned`
   (data kept, still served). An installation with `suspended_at` set makes its
-  repositories `suspended`. Git errors never cause orphaning.
+  repositories `suspended`: they are not listed (no token is requested for a
+  suspended installation), which counts neither as present nor as missing.
+  Reappearing in a complete listing resets the count and makes an orphaned,
+  suspended, skipped or expired repository `pending` again. Git errors never
+  cause orphaning.
+- A repository missing from the last complete listing is not fetched until it
+  is listed again.
+- A directory `repos/<id>.git` with no state row that no listing names (after
+  the state DB was lost) gets a row under the placeholder name
+  `-unlisted-/<id>` and is counted as missing like any other; it is never
+  fetched and never deleted outside retention.
 
-Per repository, every `poll_interval` (default 2m) on `workers` (default 4)
-goroutines, holding that repository's mutex:
+A cycle starts every `poll_interval` (default 2m): discovery, then every due
+repository is handed to the `workers` (default 4) goroutines. A cycle does not
+wait for the previous one: a repository still queued or syncing is not queued
+again, and a slow or hanging one occupies one worker and delays nobody else. A
+cycle is complete when discovery was complete, nothing was paused and every
+repository it dispatched has finished; failed repositories do not make it
+incomplete. Per repository, holding that repository's mutex:
 
 1. If the disk guard is tripped (section 5), skip. Otherwise, if the previous
    operation on this repository failed, first remove stale lock and temporary
@@ -113,14 +132,20 @@ temporary object files in every repository, remove leftover `*.git.tmp`
 directories, finish an interrupted object reclaim (section 5), and run step 7
 for every repository.
 
-Failure handling: per-repository exponential backoff with jitter, capped at 1h;
-one failing repository never blocks another. On 403/429 from the API honour
+Failure handling: per-repository exponential backoff with jitter, capped at 1h
+(`poll_interval` doubled per consecutive failure, the actual delay drawn from
+the upper half of that); one failing repository never blocks another. Failing
+to obtain an installation token is the API's failure, not the repository's: the
+repository is skipped and keeps its status. On 403/429 from the API honour
 `retry-after`, else wait for `x-ratelimit-reset` when remaining is 0, else back
-off from 1 minute; this pause is global.
+off from 1 minute, doubling; no pause is longer than 1h. This pause is global:
+until it ends no API request is sent and no repository is fetched.
 
 Credentials: the App JWT is RS256, `iat` 60s in the past, `exp` 9 minutes
 ahead. Installation tokens are cached and refreshed 10 minutes before expiry; a
-401 from git or the API forces one refresh and one retry. The token reaches git
+401 from git or the API forces one refresh and one retry (from git that is
+either a refused credential or a 401 in the middle of a command, when the token
+died after the ref advertisement). The token reaches git
 only through `GIT_ASKPASS` (the ghmirror binary re-executed with a marker
 variable) and the child's environment. The helper answers a prompt only when
 the URL in it has the scheme and host of the configured remote, and upstream
@@ -141,7 +166,8 @@ without credentials. Git 2.46 or newer is required.
 Maintenance (after syncs that changed a repository, at most daily per
 repository) uses only non-deleting commands: `git repack -d --geometric=2
 --write-midx`, `git commit-graph write --reachable --split`,
-`git pack-refs --all`.
+`git pack-refs --all`. The time of the last run is kept in memory, so a restart
+may cost each repository one extra run.
 
 ## 4. Snapshot history
 
@@ -178,10 +204,14 @@ because `git bundle create` can only name refs that exist in the repository.
   repository records a reclaim in progress, so one interrupted after the refs
   were deleted is finished at startup or by the next pass.
 - Repositories `orphaned` (or skipped after having been cloned) for longer than
-  the window are removed; the state row becomes `expired`.
+  the window are removed by the same daily pass; the state row becomes
+  `expired`. An expired repository that is listed and allowed again is mirrored
+  from scratch.
 - Disk guard: `min_free` (default `10%`, or a size such as `5GiB`). While free
   space on the data volume is below it, fetching and maintenance pause, serving
-  continues, and the retention pass still runs. It resumes without a restart.
+  continues, and the retention pass still runs: at once when the guard trips,
+  then daily as usual. It resumes without a restart. Fetches already running
+  when the guard trips are not interrupted.
 
 ## 6. State DB
 
@@ -264,7 +294,8 @@ Traces: OpenTelemetry over OTLP/HTTP, enabled when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Spans: sync cycle, repository sync, each git command, each GitHub API
 call, each HTTP request. Logs are JSON (`log/slog`) with `trace_id`, `repo_id`
 and `cycle_id` where they apply. `healthcheck_ping_url`, if set, is requested
-after each completed cycle.
+after each completed cycle (section 3: not after a paused cycle or one whose
+discovery was incomplete); a failed ping is logged and nothing more.
 
 ## 9. CLI
 

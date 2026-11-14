@@ -38,6 +38,16 @@ become label values.
 
 Things worth alerting on:
 
+- `time() - ghmirror_sync_last_completed_cycle_timestamp_seconds` growing past
+  a few poll intervals: discovery is failing or syncing is paused
+  (`ghmirror_sync_paused`, `ghmirror_discovery_runs_total{outcome="incomplete"}`
+  say which). `GHM_HEALTHCHECK_PING_URL` reports the same thing to an outside
+  monitor.
+- `ghmirror_sync_paused{reason="disk"} == 1`: the volume is below `min_free`
+  and nothing is being fetched.
+- `ghmirror_repos{status="failing"}` or `{status="orphaned"}` above zero for
+  long: repositories that are not being backed up.
+
 - `ghmirror_recovery_removed_files_total` increasing: git children are being
   killed while they work (at startup, or before the operation that follows a
   failed one).
@@ -56,12 +66,18 @@ spans are recorded.
 | Span | Attributes |
 |---|---|
 | `git <command>` | `git.command`, `git.exit_code` |
+| `sync cycle` | `cycle.id` |
+| `repository sync` | `repo.id`, `sync.outcome` |
+| `github <METHOD> <endpoint template>` | `github.endpoint`, `http.status_code` |
 
-Spans never carry git arguments or output.
+Spans never carry git arguments or output, URLs with IDs in them, or tokens.
+Repository syncs and GitHub API calls are children of their cycle's span.
 
 ## Logs
 
 JSON on stderr, one object per line (`log/slog`), at `GHM_LOG_LEVEL` and
 above. A record logged inside a span has `trace_id`; records about one
-repository have `repo_id`. Each git child is logged at `debug` with its
-subcommand, outcome, exit code and duration, never its arguments.
+repository have `repo_id`; every record the scheduler writes has the
+`cycle_id` of its cycle. Each git child is logged at `debug` with its
+subcommand, outcome, exit code and duration, never its arguments; each GitHub
+API call with its endpoint template and status.
