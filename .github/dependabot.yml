@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 10
+    commit-message: { prefix: "build(deps)" }
+    groups:
+      go-patch-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 10
+    commit-message: { prefix: "ci(deps)" }
+    groups:
+      actions-patch-minor:
+        update-types: [minor, patch]

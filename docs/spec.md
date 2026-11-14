@@ -1,0 +1,311 @@
+# ghmirror specification
+
+The contract the code is built and reviewed against. If code and this file
+disagree, one of them is a bug; fix it in the same change.
+
+## 1. Product
+
+One Go binary that continuously mirrors every repository a GitHub App can read
+(narrowed by globs), keeps history upstream has discarded for a retention
+window, and serves the mirrors read-only over HTTP: a server-rendered HTML
+browser and `git clone`. State is a SQLite file next to the repositories. It is
+deployed as one container with one volume.
+
+Principles:
+
+- One binary, one container, one volume. No sidecars, no external database.
+- Git is the storage format. History and snapshots are git objects and refs.
+- Read-only by construction: no code path accepts a push or mutates a mirror on
+  behalf of a reader.
+- Zero-surprise defaults. Unknown configuration is an error.
+- Docs fit in `README.md` plus `docs/observability.md`.
+
+Non-goals (v1): issues, PRs, releases, wikis, LFS objects, non-GitHub hosts,
+write access, multiple active replicas, SSH.
+
+## 2. Data layout
+
+```
+<data>/
+  .ghmirror/
+    state.db        SQLite (WAL); operational state only
+    lock            exclusive flock held by the single writer
+    session.key     32 random bytes; HMAC key for sessions and clone credentials
+    tmp/            TMPDIR for git and bundle files
+    home/           HOME for git children (empty)
+  repos/<github-repo-id>.git   bare repositories
+```
+
+A repository is created as `<id>.git.tmp` and renamed into place once
+initialised. Repository directories are only ever resolved from a numeric ID
+taken from the state DB, never from request input.
+
+Ref namespaces inside a mirror:
+
+| Namespace | Meaning |
+|---|---|
+| `refs/heads/*`, `refs/tags/*` | Live refs, equal to upstream after a sync |
+| `refs/ghmirror/incoming/{heads,tags}/*` | Fetch staging; hidden from clients |
+| `refs/ghmirror/archive/<unix-ts>/{heads,tags}/<name>` | A tip upstream overwrote or deleted |
+| `refs/ghmirror/log` | Snapshot log (section 4) |
+
+Config written at init: `core.logAllRefUpdates=false`, `gc.auto=0`,
+`maintenance.auto=false`, `gc.pruneExpire=never`,
+`core.fsync=committed,reference`, `fetch.unpackLimit=1`,
+`uploadpack.hideRefs=refs/ghmirror/incoming`,
+`uploadpack.allowReachableSHA1InWant=true`, `uploadpack.allowFilter=true`.
+Reflogs are off on purpose: git deletes a ref's reflog with the ref, so they
+protect nothing, and they would pin objects past retention.
+
+## 3. Sync
+
+Discovery, every cycle: list installations (`GET /app/installations`), then
+each installation's repositories (`GET /installation/repositories`, 100 per
+page). A listing counts only if every page returned 200 and the number of
+collected IDs equals `total_count`; an incomplete listing changes nothing.
+
+- Repositories are tracked by GitHub repo ID. A rename or transfer updates the
+  name; the old name keeps resolving while no other repository holds it.
+- Filters: `include` / `exclude` globs on lower-cased `owner/repo`
+  (`path.Match` semantics; exclude wins), plus `skip_archived`, `skip_forks`.
+  A filtered repository is `skipped` and never cloned. One that was cloned
+  earlier keeps its data and is treated like an orphan for retention.
+- A repository absent from 3 consecutive complete listings becomes `orphaned`
+  (data kept, still served). An installation with `suspended_at` set makes its
+  repositories `suspended`. Git errors never cause orphaning.
+
+Per repository, every `poll_interval` (default 2m) on `workers` (default 4)
+goroutines, holding that repository's mutex:
+
+1. If the disk guard is tripped (section 5), skip.
+2. `git ls-remote --symref <url> HEAD 'refs/heads/*' 'refs/tags/*'`.
+3. Compare with the repository's own live refs and HEAD (never with the state
+   DB). Equal: record success and stop.
+4. `git fetch --no-tags --prune --force --no-write-fetch-head` into
+   `refs/ghmirror/incoming/{heads,tags}/*`. Never `--atomic`.
+5. Plan = diff(live refs, staged refs). A head update is a fast-forward when
+   the old tip is an ancestor of the new one; any tag change is non-ff.
+6. Apply in three idempotent `git update-ref --stdin` batches, each with
+   old-value checks: **(a)** create an archive ref for every non-ff or deleted
+   tip, **(b)** delete live refs, **(c)** create/update live refs and set HEAD.
+   Deletes and creates are separate because git rejects replacing `a` with
+   `a/b` in one transaction. Archive timestamps are unique per repository
+   (`max(now, last+1)`); an existing archive ref for the same name and tip is
+   reused, so a re-run after a crash does not duplicate.
+7. Append to the snapshot log if the live map differs from the log tip.
+8. If the staged refs differ from the `ls-remote` result, the remote moved
+   mid-sync: re-poll immediately, without backoff.
+
+A kill at any point leaves every previously observed tip either live or
+archived. At startup, after taking the lock and before any worker runs: remove
+stale `*.lock` files and `objects/pack/tmp_*` in every repository, remove
+leftover `*.git.tmp` directories, and run step 7 for every repository.
+
+Failure handling: per-repository exponential backoff with jitter, capped at 1h;
+one failing repository never blocks another. On 403/429 from the API honour
+`retry-after`, else wait for `x-ratelimit-reset` when remaining is 0, else back
+off from 1 minute; this pause is global.
+
+Credentials: the App JWT is RS256, `iat` 60s in the past, `exp` 9 minutes
+ahead. Installation tokens are cached and refreshed 10 minutes before expiry; a
+401 from git or the API forces one refresh and one retry. The token reaches git
+only through `GIT_ASKPASS` (the ghmirror binary re-executed with a marker
+variable) and the child's environment. It never appears in a URL, argv, git
+config, a log line, a span attribute or an error string. Git children get an
+allowlisted environment (no inherited `GIT_TRACE*`, `GIT_CURL_VERBOSE`), empty
+system/global config, `GIT_TERMINAL_PROMPT=0`, their own process group, and are
+killed as a group on cancellation.
+
+Maintenance (after syncs that changed a repository, at most daily per
+repository) uses only non-deleting commands: `git repack -d --geometric=2
+--write-midx`, `git commit-graph write --reachable --split`,
+`git pack-refs --all`.
+
+## 4. Snapshot history
+
+`refs/ghmirror/log` is a linear commit chain. Each commit records one observed
+change of the live ref map:
+
+- Tree: one file `refs`. First line `HEAD <refname>` when HEAD is set, then
+  `<sha> <refname>` lines sorted by refname, each ending in `\n`.
+- Committer date: observation time, strictly greater than the parent's.
+- Message: subject `snapshot`, then one line per change:
+  `<create|update|force|delete> <refname> <old-sha|-> <new-sha|-> [<archive-ref>]`.
+
+The ref map at time T is the `refs` file of the newest log commit dated at or
+before T; asking for a time before the first commit is an error. A snapshot
+whose tips no longer all exist (retention) is listed and marked expired. The
+log itself is never truncated.
+
+Recovery paths, none of which write to a mirror: archive refs are fetchable by
+name, any retained commit by SHA, and a bundle of the ref map at T can be
+downloaded.
+
+## 5. Retention and storage
+
+- Live upstream history is never pruned.
+- `retention` (default `365d`; `forever` disables): daily, per repository under
+  its mutex, delete archive refs whose timestamp is older than the window; if
+  any were deleted, reclaim with `git repack -a -d` and
+  `git prune --expire=now`. This is the only code path that deletes objects.
+- Repositories `orphaned` (or skipped after having been cloned) for longer than
+  the window are removed; the state row becomes `expired`.
+- Disk guard: `min_free` (default `10%`, or a size such as `5GiB`). While free
+  space on the data volume is below it, fetching and maintenance pause, serving
+  continues, and the retention pass still runs. It resumes without a restart.
+
+## 6. State DB
+
+Operational state only; deleting it loses no history. On an empty DB the next
+discovery re-adopts existing `repos/<id>.git` directories.
+
+- `repos`: id, installation_id, full_name, status (`pending`, `ok`, `failing`,
+  `orphaned`, `suspended`, `skipped`, `expired`), private, archived, fork,
+  missing_count, orphaned_at, last_sync_at, last_success_at, last_error,
+  fail_count, next_attempt_at, size_bytes.
+- `repo_names`: lower-cased name to repo ID, current and historical.
+- `meta`: schema version and small key/values.
+
+Migrations are embedded and applied at start. Only the process holding
+`<data>/.ghmirror/lock` syncs, maintains or prunes; a second process serves
+read-only.
+
+## 7. HTTP interface (public port, default `:8080`)
+
+Every route except `/auth/*` and `/static/*` requires authentication. All HTML
+is rendered server-side with `html/template`; there is no JavaScript.
+Responses carry `Content-Security-Policy: default-src 'none'; style-src 'self';
+img-src 'self'; form-action 'self'; frame-ancestors 'none'`,
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+
+Authentication:
+
+- Browser: OIDC authorization code flow with PKCE against `oidc_issuer`
+  (`/auth/login`, `/auth/callback`, `POST /auth/logout`). State, nonce and the
+  PKCE verifier live in a short-lived signed cookie. The session is a signed
+  cookie (`__Host-` prefixed, `Secure`, `HttpOnly`, `SameSite=Lax`, 12h)
+  holding subject, display name and expiry. Any user the issuer signs in has
+  the same read-only access; there are no roles.
+- Git: HTTP Basic, any username, password = a clone credential minted at
+  `/auth/credential` by a signed-in user: `ghm_<payload>.<mac>`, HMAC-SHA256
+  with `session.key`, valid 24h, stateless. Missing or bad credentials get
+  `401` with `WWW-Authenticate: Basic realm="ghmirror"`.
+- The service refuses to start without OIDC configuration. Authentication
+  failures are rate-limited and counted.
+
+Routes (`{repo}` is `owner/name`, or `owner/name~<id>` to address a repository
+shadowed by another holding the same name; active repositories win a name):
+
+| Route | Content |
+|---|---|
+| `/` | Repository list: search (`?q=`), status, last sync, last error, size |
+| `/-/status` | Sync health: last cycle, paused state, failing repositories |
+| `/{repo}` | Summary: README (markdown rendered, raw HTML disabled), clone URL |
+| `/{repo}/-/tree/{rev}/{path}` | Directory listing |
+| `/{repo}/-/blob/{rev}/{path}` | File with syntax highlighting (size-capped) |
+| `/{repo}/-/raw/{rev}/{path}` | File bytes, `text/plain` or attachment |
+| `/{repo}/-/commits/{rev}` | Paged commit log |
+| `/{repo}/-/commit/{sha}` | Commit with diff (size-capped) |
+| `/{repo}/-/refs` | Branches and tags |
+| `/{repo}/-/history` | Snapshot timeline with change lines and archive refs |
+| `/{repo}/-/snapshot/{unix-ts}` | Ref map at a snapshot, linking into tree/commits |
+| `/{repo}/-/bundle?at={RFC3339}` | Bundle download of the ref map at that time |
+| `/{repo}.git/info/refs?service=git-upload-pack` | Smart HTTP advertisement |
+| `/{repo}.git/git-upload-pack` | Smart HTTP upload-pack (`Git-Protocol` forwarded) |
+
+`{rev}` is a 40-hex SHA or the longest ref name matching the path prefix. Any
+other git service, including `git-receive-pack`, gets `403` with a fixed body.
+Git is invoked as a subprocess with arguments after `--end-of-options`, never
+through a shell, with a timeout and an output cap; upload-pack concurrency is
+bounded.
+
+## 8. Ops interface (internal port, default `:9090`, unauthenticated)
+
+- `/healthz`: process is up.
+- `/readyz`: state DB opens and the public listener is accepting. Sync
+  freshness is deliberately not part of readiness.
+- `/metrics`: Prometheus. Every metric is listed in `docs/observability.md`; a
+  test fails if the two differ.
+
+Traces: OpenTelemetry over OTLP, enabled when `OTEL_EXPORTER_OTLP_ENDPOINT` is
+set. Spans: sync cycle, repository sync, each git command, each GitHub API
+call, each HTTP request. Logs are JSON (`log/slog`) with `trace_id`, `repo_id`
+and `cycle_id` where they apply. `healthcheck_ping_url`, if set, is requested
+after each completed cycle.
+
+## 9. CLI
+
+`ghmirror serve` (default), `check` (validate config, App auth, OIDC discovery
+and data dir; print what would be mirrored and skipped), `refs-at <repo>
+<RFC3339>`, `export <repo> --at <RFC3339>` (bundle to stdout), `app-manifest`
+(create the GitHub App through a localhost callback; writes the App ID and
+key), `version`.
+
+## 10. Configuration
+
+Environment variables first; an optional YAML file (`GHM_CONFIG`) has the same
+keys in lower case without the prefix. Unknown YAML keys and unknown `GHM_*`
+variables are errors.
+
+| Variable | Required | Default |
+|---|---|---|
+| `GHM_APP_ID` | yes | |
+| `GHM_APP_KEY_FILE` | yes | |
+| `GHM_PUBLIC_URL` | yes | |
+| `GHM_OIDC_ISSUER` | yes | |
+| `GHM_OIDC_CLIENT_ID` | yes | |
+| `GHM_OIDC_CLIENT_SECRET_FILE` | no | unset (PKCE public client) |
+| `GHM_DATA_DIR` | no | `/data` |
+| `GHM_INCLUDE` / `GHM_EXCLUDE` | no | `*/*` / empty (comma-separated globs) |
+| `GHM_SKIP_ARCHIVED` / `GHM_SKIP_FORKS` | no | `false` |
+| `GHM_POLL_INTERVAL` | no | `2m` |
+| `GHM_WORKERS` | no | `4` |
+| `GHM_RETENTION` | no | `365d` |
+| `GHM_MIN_FREE` | no | `10%` |
+| `GHM_HTTP_ADDR` / `GHM_OPS_ADDR` | no | `:8080` / `:9090` |
+| `GHM_HEALTHCHECK_PING_URL` | no | unset |
+| `GHM_LOG_LEVEL` | no | `info` |
+| `GHM_GITHUB_URL` / `GHM_GITHUB_API_URL` | no | `https://github.com` / `https://api.github.com` |
+
+## 11. Packages
+
+| Package | Owns |
+|---|---|
+| `cmd/ghmirror` | `main`, nothing else |
+| `internal/config` | Loading and validating configuration |
+| `internal/obs` | Logger, metric registry, tracer setup, ops server |
+| `internal/state` | SQLite store and migrations |
+| `internal/gitx` | Running git: environment, askpass, process groups, caps |
+| `internal/mirror` | One repository: init, sync apply, snapshot log, read queries, maintenance, recovery |
+| `internal/github` | App JWT, token cache, installation and repository listing, rate limits |
+| `internal/sched` | Discovery, filters, worker pool, backoff, orphaning |
+| `internal/retention` | Disk guard and the retention pass |
+| `internal/auth` | OIDC, sessions, clone credentials |
+| `internal/web` | HTML handlers and templates |
+| `internal/githttp` | Smart HTTP upload-pack |
+| `internal/cli` | Subcommands and `serve` wiring |
+| `internal/testing/*` | Fakes: GitHub API, upstream git over HTTP, OIDC provider |
+
+## 12. Acceptance criteria
+
+Each has a test named `TestAcceptance_<ID>`; `mise run acceptance:check`
+verifies the mapping.
+
+| ID | Criterion |
+|---|---|
+| ReadOnly | A push and every non-upload-pack service are refused; no receive-pack code path exists |
+| FilterNeverClones | A repository excluded by a glob, or not granted to the App, is never cloned |
+| ForcePushArchived | After an upstream force-push the old tip is under `refs/ghmirror/archive/` and fetchable |
+| DeletionArchived | After an upstream branch deletion the old tip is archived and fetchable |
+| RefsAt | The ref map at an arbitrary past timestamp is exact |
+| MaintenanceKeepsTips | Maintenance never removes an object that was a tip inside the retention window |
+| RetentionPrunes | Past the window, superseded tips are gone, space is reclaimed, live history is identical |
+| DiskGuard | Below `min_free` fetching pauses and serving continues; it resumes when space returns |
+| TokenExpiry | Token expiry mid-run causes no failed sync |
+| TokenNeverLeaks | The installation token appears in no log line, repository file or process argv |
+| KillMidSync | A kill at each apply step and mid-fetch leaves repositories consistent; the next cycle recovers |
+| SingleWriter | A second process cannot sync, maintain or prune |
+| StateLoss | Deleting the state DB loses no repository and no history |
+| ApiFailureNoOrphan | A failed or partial listing orphans nothing |
+| AuthRequired | Without a session or clone credential nothing is readable |
+| ReadmeOnly | A new user reaches a working mirror using only the README (against the fakes) |

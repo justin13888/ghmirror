@@ -1,0 +1,57 @@
+# ghmirror
+
+Read-only GitHub mirror: one Go binary that mirrors every repository a GitHub
+App can read, keeps superseded history for a retention window, and serves the
+mirrors over HTTP (HTML browser and `git clone`). `docs/spec.md` is the
+contract; read it before changing behaviour, and change it in the same commit
+when behaviour changes.
+
+## Layout
+
+- `cmd/ghmirror`: `main` only.
+- `internal/<pkg>`: one responsibility each; the table in `docs/spec.md`
+  section 11 says which package owns what.
+- `internal/testing/*`: fakes for the GitHub API, upstream git and OIDC.
+- `charts/ghmirror`: the Helm chart. `test/e2e`: binary and cluster end-to-end.
+- `mise.toml`: every command hooks and CI run. Add a check there, never as a
+  raw command in `hk.pkl` or a workflow.
+
+## Quality
+
+```bash
+mise run check   # the whole gate; CI runs exactly this
+mise run test    # tests only, race detector on
+mise run fuzz    # every fuzz target briefly
+```
+
+- No file over 400 lines (`mise run file-length`). Split by responsibility;
+  there is no exemption list for source files.
+- Tests need no external infrastructure: use the fakes and `t.TempDir()`.
+  Drive time through an injected clock, never `time.Sleep` for correctness.
+- Line coverage of `internal/` stays at or above 80%.
+- Every acceptance criterion in `docs/spec.md` section 12 has a test named
+  `TestAcceptance_<ID>`.
+- Handle every error; wrap with `%w` and context. No `panic` outside `main`
+  and tests.
+- Git runs only through `internal/gitx`, with arguments after
+  `--end-of-options`, never through a shell. Request input never becomes a
+  filesystem path.
+- No code path may accept a push or write to a mirror on behalf of a reader.
+- The installation token must never reach a log line, error string, span
+  attribute, argv, URL or file.
+- Every metric is documented in `docs/observability.md`; a test enforces it.
+- Prefer the standard library; a new dependency needs a reason in the PR.
+
+## Commits
+
+Commits MUST follow [Conventional Commits](https://www.conventionalcommits.org/)
+with a scope, `type(scope): imperative outcome`, enforced by `convco` in hk
+hooks and CI. Branches are `type/<issue>-kebab-outcome`. Pull requests are
+squash-merged, so the PR title is the commit and must follow the same form.
+Never push to `master` directly, never force-push, and add no tool attribution
+trailers.
+
+## Releases
+
+release-please maintains a release pull request; merging it tags the version
+and publishes the image and chart to ghcr.io. Never tag or bump by hand.

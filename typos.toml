@@ -1,0 +1,3 @@
+# Spell-check configuration. Add domain terms here; never exclude files wholesale.
+[files]
+extend-exclude = ["go.sum", "mise.lock", "LICENSE"]

@@ -1,0 +1,45 @@
+// Git hooks. Every step calls a `mise run <task>` so hooks, CI and a human at a
+// terminal run the same command. Installed by `mise install` (postinstall).
+amends "package://github.com/jdx/hk/releases/download/v2.12.0/hk@2.12.0#/Config.pkl"
+
+min_hk_version = "2.12.0"
+default_branch = "origin/master"
+
+hooks {
+  // Fast and scoped to staged files.
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ["gofmt"] {
+        glob = List("**/*.go")
+        check = "mise run fmt:check"
+        fix = "mise run fmt"
+      }
+      ["file-length"] {
+        check = "mise run file-length -- {{files}}"
+      }
+      ["typos"] {
+        check = "typos --force-exclude {{files}}"
+      }
+    }
+  }
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] {
+        check = "convco check --from-stdin --strip < {{commit_msg_file}}"
+      }
+    }
+  }
+  // The full gate, identical to CI.
+  ["pre-push"] {
+    steps {
+      ["check"] {
+        check = "mise run check"
+      }
+      ["conventional-commits"] {
+        check = "mise run commits:check"
+      }
+    }
+  }
+}

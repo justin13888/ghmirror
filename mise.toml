@@ -1,0 +1,111 @@
+# Single source of truth for every command the git hooks and CI run.
+# Add a check by adding a task here and calling it from hk.pkl / ci.yml, never
+# by writing a raw command into a hook or a workflow.
+# Tool versions are exact and locked in mise.lock.
+min_version = "2026.10.0"
+
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+hk = "2.12.0"
+"github:convco/convco" = "0.7.2"
+typos = "1.52.2"
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+helm = "4.3.2"
+kubeconform = "0.8.0"
+kubectl = "1.37.2"
+k3d = "5.9.0"
+flux2 = "2.10.0"
+
+[settings]
+lockfile = true
+
+[env]
+HK_MISE = "1"
+CGO_ENABLED = "0"
+
+[hooks]
+postinstall = "hk install --mise"
+
+[tasks.build]
+description = "Build the ghmirror binary into ./bin"
+run = "go build -trimpath -o bin/ghmirror ./cmd/ghmirror"
+
+[tasks.fmt]
+description = "Format Go code"
+run = "golangci-lint fmt"
+
+[tasks."fmt:check"]
+description = "Fail if any Go file is not formatted"
+run = "golangci-lint fmt --diff"
+
+[tasks.lint]
+description = "Lint Go code (golangci-lint, includes go vet)"
+run = "golangci-lint run ./..."
+
+[tasks."lint:fix"]
+description = "Lint Go code and apply automatic fixes"
+run = "golangci-lint run --fix ./..."
+
+[tasks.test]
+description = "All Go tests with the race detector; needs no external infrastructure"
+env = { CGO_ENABLED = "1" }
+run = "go test -race -count=1 ./..."
+
+[tasks.cover]
+description = "Tests with coverage; fails under 80% of lines in internal/"
+env = { CGO_ENABLED = "1" }
+run = "scripts/cover.sh 80"
+
+[tasks.fuzz]
+description = "Run every fuzz target briefly (FUZZTIME, default 10s each)"
+run = "scripts/fuzz.sh"
+
+[tasks.vuln]
+description = "Known-vulnerability scan of the module and its dependencies"
+run = "go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./..."
+
+[tasks."file-length"]
+description = "Fail if any tracked file exceeds 400 lines (pass paths to check only those)"
+run = "scripts/file-length.sh"
+
+[tasks.typos]
+description = "Spell-check the repository"
+run = "typos"
+
+[tasks."actions:lint"]
+description = "Lint GitHub Actions workflows"
+run = "actionlint"
+
+[tasks."shell:lint"]
+description = "Lint shell scripts"
+run = "shellcheck scripts/*.sh"
+
+[tasks."mod:tidy:check"]
+description = "Fail if go.mod / go.sum are not tidy"
+run = "go mod tidy -diff"
+
+[tasks."commits:check"]
+description = "Conventional Commits check for everything not yet on origin/master"
+run = """
+if git rev-parse -q --verify origin/master >/dev/null; then
+  convco check origin/master..HEAD
+else
+  convco check
+fi
+"""
+
+[tasks.check]
+description = "The full local gate; CI runs exactly this"
+depends = [
+  "fmt:check",
+  "lint",
+  "mod:tidy:check",
+  "file-length",
+  "typos",
+  "actions:lint",
+  "shell:lint",
+  "cover",
+  "vuln",
+]
