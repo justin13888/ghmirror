@@ -60,7 +60,8 @@ project:
   instead, put the client secret in a Secret under the key `client-secret`
   and set `oidc.clientSecret.existingSecret` to its name.)
 - Redirect URI `<publicUrl>/auth/callback`; no post-logout URI.
-- ghmirror requests the scopes `openid profile email`.
+- ghmirror requests the scopes `openid profile email`. Optional: **User Info
+  inside ID Token** saves the userinfo request it otherwise makes for the name.
 - `oidc.issuer` is your Zitadel instance URL, `oidc.clientId` the
   application's client ID.
 

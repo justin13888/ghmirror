@@ -95,6 +95,8 @@ type Auth struct {
 type oidcProvider struct {
 	oauth    oauth2.Config
 	verifier *oidc.IDTokenVerifier
+	// provider knows the userinfo endpoint, when the issuer has one.
+	provider *oidc.Provider
 }
 
 func parseBaseURL(name, raw string) (*url.URL, error) {
@@ -205,6 +207,7 @@ func (a *Auth) discover(ctx context.Context, force bool) (*oidcProvider, error) 
 		endpoint.AuthStyle = oauth2.AuthStyleInParams
 	}
 	a.provider = &oidcProvider{
+		provider: p,
 		oauth: oauth2.Config{
 			ClientID:     a.clientID,
 			ClientSecret: a.secret,

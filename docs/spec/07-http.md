@@ -20,7 +20,11 @@ Authentication:
   PKCE verifier live in a short-lived (10 minutes) signed cookie. The session
   is a signed cookie (`__Host-` prefixed, `Secure`, `HttpOnly`,
   `SameSite=Lax`, 12h) holding subject, display name and expiry; it is
-  stateless, so signing out clears it in that browser only. With a plain
+  stateless, so signing out clears it in that browser only. The display
+  name is the ID token's `name`, else `preferred_username`, else `email`,
+  else the subject; when the ID token has no `name`, the issuer's userinfo
+  endpoint is asked for the three once, and a failure there never fails the
+  sign-in. With a plain
   `http://` public URL (local use; warned about at startup) the prefix and
   `Secure` are dropped. After sign-in the browser returns to the page it
   asked for, which must be a path on this site. The two state-changing

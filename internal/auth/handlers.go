@@ -185,11 +185,7 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 		a.callbackFailed(w, r, http.StatusUnauthorized, "nonce mismatch")
 		return
 	}
-	var claims struct {
-		Name              string `json:"name"`
-		PreferredUsername string `json:"preferred_username"`
-		Email             string `json:"email"`
-	}
+	var claims profile
 	if err := idToken.Claims(&claims); err != nil {
 		a.callbackFailed(w, r, http.StatusUnauthorized, "ID token claims do not parse")
 		return
@@ -200,7 +196,7 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	s := session{
 		Subject: idToken.Subject,
-		Name:    displayName(claims.Name, claims.PreferredUsername, claims.Email, idToken.Subject),
+		Name:    a.nameOf(ctx, provider, token, idToken.Subject, claims),
 		Expires: a.clock.Now().Add(sessionTTL).Unix(),
 	}
 	value, err := a.signer.seal(purposeSession, s)
