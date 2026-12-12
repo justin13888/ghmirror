@@ -9,7 +9,7 @@ COPY internal ./internal
 COPY test/e2e/fakes ./test/e2e/fakes
 RUN CGO_ENABLED=0 go build -trimpath -o /out/fakes ./test/e2e/fakes
 
-FROM docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # The fake upstream serves repositories through git http-backend, which
 # Alpine ships in git-daemon.
 RUN apk add --no-cache git git-daemon
