@@ -1,0 +1,28 @@
+# Non-required, side-by-side trial of vibe-check v0.2.0-rc.1, tracked by the
+# "Replace existing CI with vibe-check" issue. It runs next to ci.yml and does
+# not replace or gate anything; the CI job stays the required check.
+name: vibe-check trial
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  vibe-check:
+    name: vibe-check (trial)
+    runs-on: ubuntu-latest
+    env:
+      # Provisioning the check tools on a fresh runner makes mise rewrite the
+      # tracked mise.lock, which repo.freshness.go-mod-tidy then reports as a
+      # diff. Keep mise from writing the lockfile during the trial.
+      MISE_LOCKFILE: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: getkono/vibe-check@decf322ee2615905e007f62b74ebf421f0c61968 # v0.2.0-rc.1

@@ -1,0 +1,28 @@
+# vibe-check configuration. Every key is documented by `vibe-check schema`.
+# Side-by-side trial: mirrors what `mise run check` and the commits job in
+# .github/workflows/ci.yml check today.
+version = 1
+
+[go]
+fmt = true
+lint = "golangci-lint"
+test = true
+vuln = true
+
+[repo]
+commits = "conventional"
+# ci.yml runs actionlint only (mise run actions:lint); no zizmor.
+actions = ["actionlint"]
+# mise run shell:lint runs shellcheck only.
+shell = ["shellcheck"]
+# No TOML formatter in the existing gate.
+toml = "none"
+typos = true
+# Dependency vulnerabilities are covered by govulncheck (go.vuln), as in
+# mise run vuln.
+deps = "none"
+
+# mise run mod:tidy:check: go.mod and go.sum must already be tidy.
+[[repo.freshness]]
+name = "go-mod-tidy"
+command = ["go", "mod", "tidy"]
