@@ -15,6 +15,11 @@ jobs:
   vibe-check:
     name: vibe-check (trial)
     runs-on: ubuntu-latest
+    env:
+      # Provisioning the check tools on a fresh runner makes mise rewrite the
+      # tracked mise.lock, which repo.freshness.go-mod-tidy then reports as a
+      # diff. Keep mise from writing the lockfile during the trial.
+      MISE_LOCKFILE: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
