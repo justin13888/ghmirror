@@ -4,9 +4,9 @@
 # chart. It is a job here, not a workflow triggered by the release: events
 # created with github.token do not start other workflows.
 #
-# For the same reason CI does not run by itself on the release pull request
-# when it is opened with github.token: close and reopen it to run the checks,
-# or set the RELEASE_PLEASE_TOKEN secret (a GitHub App or user token).
+# For the same reason a GitHub App opens the release pull request (the
+# RELEASE_APP_CLIENT_ID variable and the RELEASE_APP_PRIVATE_KEY secret), so
+# that CI runs on it. The release itself uses github.token.
 name: Release
 on:
   push:
@@ -28,10 +28,29 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       version: ${{ steps.release.outputs.version }}
     steps:
+      # Tags and releases a merged release pull request.
       - uses: googleapis/release-please-action@v5
         id: release
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          token: ${{ github.token }}
+          skip-github-pull-request: true
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      # The release app opens the pull request: one opened with GITHUB_TOKEN would not start CI.
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: googleapis/release-please-action@v5
+        id: pr
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        with:
+          token: ${{ steps.app.outputs.token }}
+          skip-github-release: true
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 

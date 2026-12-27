@@ -71,6 +71,5 @@ trailers.
 
 release-please maintains a release pull request; merging it tags the version
 and publishes the image and chart to ghcr.io. Never tag or bump by hand. That
-pull request is opened with the workflow's own token, which GitHub does not
-run CI for: close and reopen it once to run the checks before merging (or
-add a `RELEASE_PLEASE_TOKEN` secret holding a token of a GitHub App or user).
+pull request is opened by a GitHub App (the `RELEASE_APP_CLIENT_ID` variable
+and the `RELEASE_APP_PRIVATE_KEY` secret), so CI runs on it like any other.
