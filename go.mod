@@ -3,7 +3,7 @@ module github.com/justin13888/ghmirror
 go 1.27.5
 
 require (
-	github.com/alecthomas/chroma/v2 v2.27.0
+	github.com/alecthomas/chroma/v3 v3.1.1
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-logr/logr v1.4.4
 	github.com/prometheus/client_golang v1.25.0

@@ -4,16 +4,28 @@ import (
 	"bytes"
 	"context"
 	"html/template"
+	"iter"
+	"time"
 
-	"github.com/alecthomas/chroma/v2"
-	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	chromahtml "github.com/alecthomas/chroma/v3/formatters/html"
+	"github.com/alecthomas/chroma/v3/lexers"
+	"github.com/alecthomas/chroma/v3/styles"
 )
 
 // maxHighlight is the largest file that is tokenised; larger ones are
 // printed plain. Lexers are regular expressions run over untrusted text.
 const maxHighlight = 256 << 10
+
+// maxMatch bounds one attempt to match one lexer rule; past it the lexer
+// fails and the file is printed plain. A lexer looks at nothing else while
+// it matches, so a runaway expression holds its render slot this long at
+// most, page or no page; the library's own limit is as long as the whole
+// render budget.
+const maxMatch = 250 * time.Millisecond
+
+// The library reads its limit when a lexer is first used.
+func init() { chroma.MatchTimeout = maxMatch }
 
 // codeFormatter emits CSS classes only: the content security policy
 // forbids inline styles. Lines are numbered and linkable as #L<n>.
@@ -60,7 +72,7 @@ func (h *Handler) code(ctx context.Context, name string, data []byte) template.H
 	source := string(data)
 	if lexer := lexers.Match(name); lexer != nil && len(data) <= maxHighlight {
 		out, ok := h.renders.run(ctx, renderHighlightKind, func(abandoned <-chan struct{}) template.HTML {
-			html, _ := h.highlight(chroma.Coalesce(lexer), source, abandoned)
+			html, _ := h.highlight(lexer, source, abandoned)
 			return html
 		})
 		if ok && out != "" {
@@ -77,26 +89,50 @@ func (h *Handler) code(ctx context.Context, name string, data []byte) template.H
 // highlighter is the signature of format.
 type highlighter func(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool)
 
+// stoppable is a lexer whose tokens end when stop is closed (nil: never);
+// late then says that some are missing. A lexer cannot be interrupted
+// inside one token, so stop is looked at between them. The library's
+// delegating lexers (PHTML, Svelte and other templates over HTML or YAML)
+// make a whole first pass before their first token, which stop cannot end.
+type stoppable struct {
+	chroma.Lexer
+	stop <-chan struct{}
+	late bool
+}
+
+func (s *stoppable) Tokenise(text string, options ...chroma.TokeniseOption) (iter.Seq[chroma.Token], error) {
+	tokens, err := s.Lexer.Tokenise(text, options...)
+	if err != nil {
+		return nil, err
+	}
+	return func(yield func(chroma.Token) bool) {
+		for token := range tokens {
+			select {
+			case <-s.stop:
+				s.late = true
+				return
+			default:
+			}
+			if !yield(token) {
+				return
+			}
+		}
+	}, nil
+}
+
 // format tokenises and renders; ok is false when the lexer failed or stop
-// was closed before the last token (nil: never stopped). A lexer cannot be
-// interrupted inside one token, so stop is looked at between them.
+// was closed before the last token (nil: never stopped). Runs of one token
+// type are merged above the stop check: a merged token can take thousands
+// of matches, all of them made before anything above it runs. A lexer that
+// fails part-way panics; the formatter turns that into its error.
 func format(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool) {
-	tokens, err := lexer.Tokenise(nil, source)
+	bounded := &stoppable{Lexer: lexer, stop: stop}
+	tokens, err := chroma.Coalesce(bounded).Tokenise(source)
 	if err != nil {
 		return "", false
 	}
-	late := false
-	bounded := chroma.Iterator(func() chroma.Token {
-		select {
-		case <-stop:
-			late = true
-			return chroma.EOF
-		default:
-			return tokens()
-		}
-	})
 	var buf bytes.Buffer
-	if err := codeFormatter.Format(&buf, styles.Fallback, bounded); err != nil || late {
+	if err := codeFormatter.Format(&buf, styles.Fallback, tokens); err != nil || bounded.late {
 		return "", false
 	}
 	// Safe to mark as HTML: the formatter escapes every token and, with

@@ -4,14 +4,16 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"iter"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/justin13888/ghmirror/internal/testing/fixture"
@@ -283,12 +285,46 @@ func TestHighlightWithinBudget(t *testing.T) {
 		t.Errorf("highlight fallbacks = %v", n)
 	}
 	never := make(chan struct{})
-	if out, ok := format(lexers.Get("go"), "package main\n", never); !ok || !strings.Contains(string(out), `class="kn"`) {
+	out, ok := format(lexers.Get("go"), "package main // x\n", never)
+	if !ok || !strings.Contains(string(out), `class="kn"`) {
 		t.Errorf("format with an open stop channel: %v %q", ok, out)
+	}
+	// The stylesheet has a rule for each class written ("cl" is a bare wrapper).
+	css, err := highlightCSS()
+	for _, m := range regexp.MustCompile(`class="(\w+)"`).FindAllStringSubmatch(string(out), -1) {
+		if err != nil || m[1] != "cl" && !strings.Contains(string(css), "."+m[1]+" {") {
+			t.Errorf("no style for class %q (%v)", m[1], err)
+		}
 	}
 	close(never)
 	if out, ok := format(lexers.Get("go"), "package main\n", never); ok || out != "" {
 		t.Errorf("format after stop: %v %q", ok, out)
+	}
+}
+
+// A lexer is stopped at the token during which its page gave up, merged or
+// not, and one whose expression runs away is cut off: both print nothing.
+func TestFormatStopsMidway(t *testing.T) {
+	stop, matched := make(chan struct{}), 0
+	count := chroma.EmitterFunc(func(groups []string, _ *chroma.LexerState) iter.Seq[chroma.Token] {
+		if matched++; matched == 3 {
+			close(stop)
+		}
+		return chroma.Literator(chroma.Token{Type: chroma.Text, Value: groups[0]})
+	})
+	lexer := func(pattern string, emit chroma.Emitter) chroma.Lexer {
+		return chroma.MustNewLexer(&chroma.Config{Name: "test"}, func() chroma.Rules {
+			return chroma.Rules{"root": {{Pattern: pattern, Type: emit}}}
+		})
+	}
+	if out, ok := format(lexer(`x`, count), strings.Repeat("x", 100), stop); ok || out != "" || matched != 3 {
+		t.Errorf("stopped at token 3: %v %q after %d tokens", ok, out, matched)
+	}
+	if out, ok := format(lexer(`x`, chroma.Comment), "xx", nil); !ok || !strings.Contains(string(out), ">xx<") {
+		t.Errorf("like tokens were not merged: %v %q", ok, out)
+	}
+	if out, ok := format(lexer(`(x+x+)+y`, chroma.Text), strings.Repeat("x", 100), nil); ok || out != "" || chroma.MatchTimeout != maxMatch {
+		t.Errorf("runaway expression, cut off after %v: %v %q", chroma.MatchTimeout, ok, out)
 	}
 }
 
