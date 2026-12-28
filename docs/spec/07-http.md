@@ -58,7 +58,9 @@ Authentication:
   the password may also be an access token of `oidc_issuer`, so that jobs
   clone without anybody signing in.
   - The issuer is asked about it (RFC 7662), by its introspection endpoint
-    and with the client secret or key. The token must be active, name the
+    and with the client secret or key. A secret goes by HTTP Basic or in the
+    form, whichever the metadata allows; where it allows both, a `401` to
+    one is followed by the other. The token must be active, name the
     audience in `aud`, have an `exp` that has not passed, and name no other
     issuer. One bound to a key or certificate (`cnf`) is refused, because
     Basic cannot carry the proof. Its reader is `sub`, else `client_id`.

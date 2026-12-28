@@ -73,6 +73,8 @@ type machineTokens struct {
 	// accepted is keyed by the hash of the token: the token itself is not
 	// kept.
 	accepted map[[sha256.Size]byte]acceptedToken
+	// method is how the provider last recognised this service, tried first.
+	method string
 }
 
 type acceptedToken struct {
@@ -118,6 +120,23 @@ func (m *machineTokens) remember(key [sha256.Size]byte, t acceptedToken, now tim
 	if len(m.accepted) < maxMachineTokens {
 		m.accepted[key] = t
 	}
+}
+
+// inOrder returns the methods with the one that last worked in front.
+func (m *machineTokens) inOrder(methods []string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Contains(methods, m.method) {
+		return methods
+	}
+	others := slices.DeleteFunc(slices.Clone(methods), func(s string) bool { return s == m.method })
+	return append([]string{m.method}, others...)
+}
+
+func (m *machineTokens) worked(method string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.method = method
 }
 
 // machineIdentity returns who a machine token belongs to. The error is a
@@ -216,7 +235,9 @@ func (i introspection) identity(issuer, audience string, now time.Time) (Identit
 	return Identity{Subject: subject, Expires: time.Unix(int64(i.Expires), 0).UTC()}, nil
 }
 
-// introspect asks the provider about a token.
+// introspect asks the provider about a token. The metadata lists what the
+// provider supports, not what it has registered for this client, so a 401 is
+// followed by the next method, as sign-in does at the token endpoint.
 func (a *Auth) introspect(ctx context.Context, token string) (introspection, error) {
 	var answer introspection
 	p, err := a.discover(ctx, false)
@@ -227,12 +248,29 @@ func (a *Auth) introspect(ctx context.Context, token string) (introspection, err
 	if err != nil {
 		return answer, err
 	}
+	for _, method := range a.machine.inOrder(endpoint.methods) {
+		var status int
+		answer, status, err = a.introspectWith(ctx, endpoint.url, method, token)
+		if status == http.StatusOK {
+			a.machine.worked(method)
+		}
+		if status != http.StatusUnauthorized {
+			break
+		}
+	}
+	return answer, err
+}
+
+// introspectWith asks once, proving who is asking by the given method. The
+// status is 0 when there was no response.
+func (a *Auth) introspectWith(ctx context.Context, endpoint, method, token string) (introspection, int, error) {
+	var answer introspection
 	form := url.Values{"token": {token}, "token_type_hint": {"access_token"}}
-	switch endpoint.method {
+	switch method {
 	case authKey:
 		assertion, err := a.assertion()
 		if err != nil {
-			return answer, err
+			return answer, 0, err
 		}
 		form.Set("client_id", a.clientID)
 		form.Set("client_assertion_type", assertionType)
@@ -241,11 +279,11 @@ func (a *Auth) introspect(ctx context.Context, token string) (introspection, err
 		form.Set("client_id", a.clientID)
 		form.Set("client_secret", a.secret)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.url, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return answer, fmt.Errorf("auth: introspect a token: %w", err)
+		return answer, 0, fmt.Errorf("auth: introspect a token: %w", err)
 	}
-	if endpoint.method == authBasic {
+	if method == authBasic {
 		// RFC 6749 section 2.3.1: both are form-encoded inside Basic.
 		req.SetBasicAuth(url.QueryEscape(a.clientID), url.QueryEscape(a.secret))
 	}
@@ -253,17 +291,17 @@ func (a *Auth) introspect(ctx context.Context, token string) (introspection, err
 	req.Header.Set("Accept", "application/json")
 	resp, err := a.withoutRedirects().Do(req)
 	if err != nil {
-		return answer, fmt.Errorf("auth: introspect a token: %w", err)
+		return answer, 0, fmt.Errorf("auth: introspect a token: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return answer, fmt.Errorf("auth: introspect a token: the identity provider answered %s", resp.Status)
+		return answer, resp.StatusCode, fmt.Errorf("auth: introspect a token: the identity provider answered %s", resp.Status)
 	}
 	// The decoder's error could quote the answer, so it is not repeated.
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxIntrospectionAnswer)).Decode(&answer); err != nil || answer.Active == nil {
-		return answer, errors.New("auth: introspect a token: the answer is not an introspection response")
+		return answer, resp.StatusCode, errors.New("auth: introspect a token: the answer is not an introspection response")
 	}
-	return answer, nil
+	return answer, resp.StatusCode, nil
 }
 
 // How this service proves itself at the introspection endpoint.
@@ -273,12 +311,17 @@ const (
 	authKey   = "private_key_jwt"
 )
 
-type introspectionEndpoint struct{ url, method string }
+type introspectionEndpoint struct {
+	url string
+	// methods are the usable ones, never empty.
+	methods []string
+}
 
 // introspectionOf reads from the provider's metadata where to ask about
 // tokens and how to prove who is asking. Methods the metadata does not list
-// for this endpoint are taken to be those of the token endpoint, and the
-// default there is client_secret_basic (RFC 8414 section 2).
+// for this endpoint are taken to be those of the token endpoint; where it
+// lists none there either, every method is worth trying, Basic, the default
+// of RFC 8414 section 2, first.
 func introspectionOf(p *oidc.Provider, withKey bool) (introspectionEndpoint, error) {
 	var m struct {
 		URL          string   `json:"introspection_endpoint"`
@@ -298,13 +341,15 @@ func introspectionOf(p *oidc.Provider, withKey bool) (introspectionEndpoint, err
 	if withKey {
 		usable = []string{authKey}
 	}
-	for _, method := range usable {
-		if len(m.Methods) == 0 || slices.Contains(m.Methods, method) {
-			return introspectionEndpoint{m.URL, method}, nil
-		}
+	methods := usable
+	if len(m.Methods) > 0 {
+		methods = slices.DeleteFunc(slices.Clone(usable), func(s string) bool { return !slices.Contains(m.Methods, s) })
 	}
-	return introspectionEndpoint{}, fmt.Errorf("%w: %s in introspection_endpoint_auth_methods_supported",
-		ErrNoIntrospection, strings.Join(usable, " or "))
+	if len(methods) == 0 {
+		return introspectionEndpoint{}, fmt.Errorf("%w: %s in introspection_endpoint_auth_methods_supported",
+			ErrNoIntrospection, strings.Join(usable, " or "))
+	}
+	return introspectionEndpoint{m.URL, methods}, nil
 }
 
 // IntrospectionEndpoint is where the issuer answers questions about machine

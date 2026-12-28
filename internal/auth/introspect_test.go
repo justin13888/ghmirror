@@ -261,6 +261,43 @@ func TestIntrospectionClientAuthentication(t *testing.T) {
 	}
 }
 
+// A provider can hold a client to one method without its metadata saying so.
+// The one that worked is tried first from then on.
+func TestIntrospectionFindsTheRegisteredMethod(t *testing.T) {
+	for name, listed := range map[string][]string{"both listed": {authBasic, authPost}, "none listed": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, testPublicURL, withMachines)
+			for _, step := range []struct {
+				registered string
+				asked      int // in total, after one more clone
+			}{{authPost, 2}, {authPost, 3}, {authBasic, 5}, {authBasic, 6}} {
+				e.idp.SetIntrospectionFaults(fakeoidc.IntrospectionFaults{Methods: listed, Registered: step.registered})
+				if w := e.clone(e.machineToken()); w.Code != http.StatusOK {
+					t.Errorf("%s: %d\n%s", step.registered, w.Code, e.logs)
+				}
+				e.wantIntrospections(step.asked)
+			}
+		})
+	}
+	for name, tt := range map[string]struct {
+		faults fakeoidc.IntrospectionFaults
+		asked  int
+	}{
+		"not listed":        {fakeoidc.IntrospectionFaults{Methods: []string{authBasic}, Registered: authPost}, 1},
+		"refused both ways": {fakeoidc.IntrospectionFaults{Status: http.StatusUnauthorized}, 2},
+		"an outage":         {fakeoidc.IntrospectionFaults{Status: http.StatusBadGateway}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, testPublicURL, withMachines)
+			e.idp.SetIntrospectionFaults(tt.faults)
+			if w := e.clone(e.machineToken()); w.Code != http.StatusServiceUnavailable {
+				t.Errorf("%d", w.Code)
+			}
+			e.wantIntrospections(tt.asked)
+		})
+	}
+}
+
 func TestDiscoverChecksIntrospection(t *testing.T) {
 	for name, faults := range map[string]fakeoidc.IntrospectionFaults{
 		"no endpoint": {Missing: true}, "no usable method": {Methods: []string{authKey}},

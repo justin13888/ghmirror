@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -28,6 +29,9 @@ type IntrospectionFaults struct {
 	// Methods, when set, is what the metadata lists as the endpoint's
 	// client authentication.
 	Methods []string
+	// Registered, when set, is the only method taken from the client,
+	// whatever the metadata lists.
+	Registered string
 	// Status, when set, is all the endpoint answers.
 	Status int
 	// Body, when set, is sent with status 200 for every token.
@@ -134,7 +138,10 @@ func (p *Provider) mayIntrospect(r *http.Request) bool {
 	if _, _, ok := r.BasicAuth(); ok {
 		method = "client_secret_basic"
 	}
-	if m := p.machine.faults.Methods; len(m) > 0 && m[0] != method {
+	if m := p.machine.faults.Methods; len(m) > 0 && !slices.Contains(m, method) {
+		return false
+	}
+	if only := p.machine.faults.Registered; only != "" && only != method {
 		return false
 	}
 	id, secret := clientAuth(r)
