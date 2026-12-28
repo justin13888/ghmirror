@@ -56,6 +56,30 @@ func (r *Repo) Tips(ctx context.Context) (Tips, error) {
 	return t, nil
 }
 
+// Reaches reports whether everything reachable from old is reachable from tips
+// too. False can be a false alarm, for a tag object that is gone while what it
+// pointed to is not. An object that is not there any more is an error.
+func (r *Repo) Reaches(ctx context.Context, tips, old []string) (bool, error) {
+	if len(old) == 0 {
+		return true, nil
+	}
+	var in strings.Builder
+	for _, oid := range old {
+		in.WriteString(oid + "\n")
+	}
+	for _, oid := range tips {
+		in.WriteString("^" + oid + "\n")
+	}
+	// One commit is enough to know. The filter leaves out trees and blobs,
+	// but not one that a ref pointed to itself.
+	out, err := r.gitInput(ctx, []byte(in.String()),
+		"rev-list", "--objects", "--no-object-names", "--filter=tree:0", "--max-count=1", "--stdin")
+	if err != nil {
+		return false, fmt.Errorf("mirror: compare history of repository %d: %w", r.id, err)
+	}
+	return len(out) == 0, nil
+}
+
 // SmallBlobs calls fn with the content of every blob smaller than limit
 // bytes that is reachable from tips and not from known. It may also pass some
 // that are reachable from known. The content is only valid during the call.

@@ -252,8 +252,8 @@ func (m *Mirror) backoff(failures int, err error) time.Duration {
 
 // scan brings the references of a repository up to date with its refs, and
 // reports whether it had to search. Only what is new since the last search is
-// read, unless archived history has expired since: then the whole history is,
-// and references only the expired part had are dropped.
+// read, unless archived history has expired since, noticed or not: then the
+// whole history is, and references only the expired part had are dropped.
 func (m *Mirror) scan(ctx context.Context, id int64, row state.LFSRepo) (searched bool, err error) {
 	repo, err := m.mirrors.Open(id)
 	if err != nil {
@@ -265,17 +265,8 @@ func (m *Mirror) scan(ctx context.Context, id int64, row state.LFSRepo) (searche
 	}
 	expired := row.OldestArchive != 0 && (tips.OldestArchive == 0 || tips.OldestArchive > row.OldestArchive)
 	whole := row.Tips == nil || expired
-	known := map[string]bool{}
-	for _, oid := range row.Tips {
-		known[oid] = true
-	}
-	var added []string
-	for _, oid := range tips.OIDs {
-		if !known[oid] {
-			added = append(added, oid)
-		}
-	}
-	if !whole && len(added) == 0 && len(tips.OIDs) == len(row.Tips) && tips.OldestArchive == row.OldestArchive {
+	added, gone := without(tips.OIDs, row.Tips), without(row.Tips, tips.OIDs)
+	if !whole && len(added) == 0 && len(gone) == 0 && tips.OldestArchive == row.OldestArchive {
 		return false, nil
 	}
 	defer func() {
@@ -289,23 +280,43 @@ func (m *Mirror) scan(ctx context.Context, id int64, row state.LFSRepo) (searche
 	}()
 	var found []state.LFSObject
 	if !whole {
-		if found, err = pointers(ctx, repo, added, row.Tips); err != nil {
-			if ctx.Err() != nil {
-				return true, ctx.Err()
-			}
-			// A tip searched before may be gone, with history that expired
-			// while LFS was off or a mirror made anew. Start over.
-			m.log.InfoContext(ctx, "lfs: searching the whole history again", "repo_id", id, "error", err.Error())
-			whole = true
+		// A tip that was moved forward is still reachable, and one that was
+		// discarded is in the archive. Otherwise it was archived and expired
+		// since the last search (LFS was off, say), or the mirror was made
+		// anew and does not even have it.
+		kept, err := repo.Reaches(ctx, tips.OIDs, gone)
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
+		if whole = err != nil || !kept; whole {
+			m.log.InfoContext(ctx, "lfs: history searched before is gone; searching all of it again", "repo_id", id)
 		}
 	}
 	if whole {
-		if found, err = pointers(ctx, repo, tips.OIDs, nil); err != nil {
-			return true, err
-		}
+		found, err = pointers(ctx, repo, tips.OIDs, nil)
+	} else {
+		found, err = pointers(ctx, repo, added, row.Tips)
+	}
+	if err != nil {
+		return true, err
 	}
 	scan := state.LFSRepo{Tips: tips.OIDs, OldestArchive: tips.OldestArchive}
 	return true, m.state.RecordLFSScan(ctx, id, scan, found, whole)
+}
+
+// without returns what is in all and not in some.
+func without(all, some []string) []string {
+	skip := make(map[string]bool, len(some))
+	for _, s := range some {
+		skip[s] = true
+	}
+	var out []string
+	for _, s := range all {
+		if !skip[s] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // pointers returns the objects named by the pointer files reachable from
