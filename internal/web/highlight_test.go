@@ -70,6 +70,7 @@ func TestMessageLexerMatchesLibrary(t *testing.T) {
 		"not a message":     "hello\n",
 		"carriage returns":  "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"a\": 1}\r\n",
 		"no final newline":  "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"a\": 1}",
+		"comment at end":    "POST / HTTP/1.1\nContent-Type: text/x-csrc\n\nint a; // c",
 		"headers, no break": "HTTP/1.1 200 OK\nContent-Type: application/json",
 	} {
 		want, wantOK := format(libraryHTTP, message, nil)

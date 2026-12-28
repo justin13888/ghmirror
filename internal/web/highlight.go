@@ -154,7 +154,15 @@ func messageBody(groups []string, state *chroma.LexerState) iter.Seq[chroma.Toke
 	if lexer == nil {
 		return chroma.Text.Emit(groups, state)
 	}
-	return chroma.UsingLexer(lexer).Emit(groups, state)
+	// Only the trace hook is passed on. chroma.UsingLexer would also mark the
+	// body as a fragment, and a fragment without a final newline is not given
+	// the one that many lexers need to recognise its last line.
+	trace := chroma.NewTokeniseOptions(state.Nested("root")).Trace
+	tokens, err := lexer.Tokenise(groups[0], chroma.WithTrace(trace))
+	if err != nil {
+		return chroma.Text.Emit(groups, state)
+	}
+	return tokens
 }
 
 // highlighter is the signature of format.
