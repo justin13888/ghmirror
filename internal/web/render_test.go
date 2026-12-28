@@ -302,8 +302,8 @@ func TestHighlightWithinBudget(t *testing.T) {
 	}
 }
 
-// A lexer is stopped at the token during which its page gave up, and one
-// whose expression runs away is cut off: both print nothing.
+// A lexer is stopped at the token during which its page gave up, merged or
+// not, and one whose expression runs away is cut off: both print nothing.
 func TestFormatStopsMidway(t *testing.T) {
 	stop, matched := make(chan struct{}), 0
 	count := chroma.EmitterFunc(func(groups []string, _ *chroma.LexerState) iter.Seq[chroma.Token] {
@@ -319,6 +319,9 @@ func TestFormatStopsMidway(t *testing.T) {
 	}
 	if out, ok := format(lexer(`x`, count), strings.Repeat("x", 100), stop); ok || out != "" || matched != 3 {
 		t.Errorf("stopped at token 3: %v %q after %d tokens", ok, out, matched)
+	}
+	if out, ok := format(lexer(`x`, chroma.Comment), "xx", nil); !ok || !strings.Contains(string(out), ">xx<") {
+		t.Errorf("like tokens were not merged: %v %q", ok, out)
 	}
 	if out, ok := format(lexer(`(x+x+)+y`, chroma.Text), strings.Repeat("x", 100), nil); ok || out != "" || chroma.MatchTimeout != maxMatch {
 		t.Errorf("runaway expression, cut off after %v: %v %q", chroma.MatchTimeout, ok, out)

@@ -116,11 +116,13 @@ of more than 2,000 lines averaging under 16 bytes, is printed in one block
 without per-line markup, so a page is never much larger than its file.
 Markdown and highlighting run two at a time with 2 seconds each; past
 either bound the content is shown plain, and rendered READMEs are cached by
-blob. A commit page shows at most 512 KiB of diff; logs and the timeline
-are paged. At most 16 repository pages, 8 raw downloads and 4 bundles are
-served at once; a request waits up to 3 seconds for a slot and then gets
-`503` with `Retry-After`. `orphaned`, `suspended` and `skipped` repositories with
-data stay browsable and cloneable; one without data gets a page saying so.
+blob. A file on which one attempt to match one highlighting rule takes over
+250 milliseconds is also shown plain, all of it. A commit page shows at most
+512 KiB of diff; logs and the timeline are paged. At most 16 repository
+pages, 8 raw downloads and 4 bundles are served at once; a request waits up
+to 3 seconds for a slot and then gets `503` with `Retry-After`. `orphaned`,
+`suspended` and `skipped` repositories with data stay browsable and
+cloneable; one without data gets a page saying so.
 
 A repository is served once a sync of it has completed: the state DB has a
 last successful sync for it, or its mirror has a snapshot log (a mirror whose
