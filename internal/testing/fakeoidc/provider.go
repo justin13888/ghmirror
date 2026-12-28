@@ -132,7 +132,7 @@ func New(tb testing.TB) *Provider {
 }
 
 // SetClientSecret makes the token endpoint demand the secret (HTTP Basic
-// or form); "" makes the client public again.
+// or form); with "" it accepts any.
 func (p *Provider) SetClientSecret(secret string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

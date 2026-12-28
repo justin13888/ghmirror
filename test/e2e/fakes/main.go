@@ -49,7 +49,7 @@ func main() {
 	oidc := flag.String("oidc", ":8083", "listen address of the fake OIDC provider")
 	issuer := flag.String("oidc-issuer", "http://127.0.0.1:8083",
 		"the URL ghmirror and the browser reach the OIDC provider at; it becomes the issuer")
-	clientSecret := flag.String("oidc-client-secret", "", "demand this client secret at the token endpoint (empty: a public client)")
+	clientSecret := flag.String("oidc-client-secret", "", "demand this client secret at the token endpoint (empty: accept any)")
 	flag.Parse()
 
 	h := &host{}

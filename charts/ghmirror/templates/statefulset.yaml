@@ -111,11 +111,9 @@ spec:
             - name: github-app-key
               mountPath: /etc/ghmirror/github
               readOnly: true
-            {{- if .Values.oidc.clientSecret.existingSecret }}
-            - name: oidc-client-secret
+            - name: oidc-client
               mountPath: /etc/ghmirror/oidc
               readOnly: true
-            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -126,15 +124,22 @@ spec:
             items:
               - key: {{ .Values.github.privateKey.key }}
                 path: private-key.pem
-        {{- if .Values.oidc.clientSecret.existingSecret }}
-        - name: oidc-client-secret
+        - name: oidc-client
           secret:
+            {{- if .Values.oidc.clientKey.existingSecret }}
+            secretName: {{ .Values.oidc.clientKey.existingSecret }}
+            {{- else }}
             secretName: {{ .Values.oidc.clientSecret.existingSecret }}
+            {{- end }}
             defaultMode: 0440
             items:
+              {{- if .Values.oidc.clientKey.existingSecret }}
+              - key: {{ .Values.oidc.clientKey.key }}
+                path: client-key.pem
+              {{- else }}
               - key: {{ .Values.oidc.clientSecret.key }}
                 path: client-secret
-        {{- end }}
+              {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

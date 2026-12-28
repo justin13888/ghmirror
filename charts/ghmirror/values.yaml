@@ -20,12 +20,19 @@ oidc:
   # -- REQUIRED. The client registered for ghmirror, redirect URI
   # `<publicUrl>/auth/callback`.
   clientId: ""
+  # -- REQUIRED: exactly one of clientSecret and clientKey.
   clientSecret:
-    # -- Name of an existing Secret holding the client secret. Leave empty for
-    # a public client (PKCE only).
+    # -- Name of an existing Secret holding the client secret.
     existingSecret: ""
     # -- The key inside that Secret.
     key: client-secret
+  # For a provider that enforces FAPI 2.0: a key in place of the secret.
+  clientKey:
+    # -- Name of an existing Secret holding the client's Ed25519 private key
+    # (PKCS #8 PEM). `ghmirror check` prints the public half to register.
+    existingSecret: ""
+    # -- The key inside that Secret.
+    key: client-key.pem
 
 # -- Repositories to mirror, as `owner/repo` globs. Empty: everything the App
 # can read.

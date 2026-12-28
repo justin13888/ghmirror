@@ -74,6 +74,7 @@ instead of the first schema or template error.
 {{- if not .Values.github.privateKey.key }}{{ $missing = append $missing "github.privateKey.key (the key inside that Secret)" }}{{ end }}
 {{- if not .Values.oidc.issuer }}{{ $missing = append $missing "oidc.issuer (the OpenID Connect issuer URL)" }}{{ end }}
 {{- if not .Values.oidc.clientId }}{{ $missing = append $missing "oidc.clientId (the OIDC client registered for ghmirror)" }}{{ end }}
+{{- if and (not .Values.oidc.clientSecret.existingSecret) (not .Values.oidc.clientKey.existingSecret) }}{{ $missing = append $missing "oidc.clientSecret.existingSecret (name of the Secret holding the OIDC client secret; or oidc.clientKey.existingSecret, for a provider that enforces FAPI 2.0)" }}{{ end }}
 {{- if .Values.httpRoute.enabled }}
 {{- if not .Values.httpRoute.parentRefs }}{{ $missing = append $missing "httpRoute.parentRefs (the Gateways to attach to; required when httpRoute.enabled)" }}{{ end }}
 {{- if not .Values.httpRoute.hostnames }}{{ $missing = append $missing "httpRoute.hostnames (required when httpRoute.enabled)" }}{{ end }}
@@ -82,6 +83,9 @@ instead of the first schema or template error.
 {{- if and .Values.networkPolicy.enabled .Values.serviceMonitor.enabled (not .Values.networkPolicy.opsFrom) }}{{ $missing = append $missing "networkPolicy.opsFrom (the peers allowed to scrape port 9090, such as your Prometheus namespace; without it the NetworkPolicy blocks the ServiceMonitor's scrapes)" }}{{ end }}
 {{- if $missing }}
 {{- fail (printf "\n\nghmirror: required values are missing:\n  - %s\n" (join "\n  - " $missing)) }}
+{{- end }}
+{{- if and .Values.oidc.clientSecret.existingSecret .Values.oidc.clientKey.existingSecret }}
+{{- fail "\n\nghmirror: set only one of oidc.clientSecret.existingSecret and oidc.clientKey.existingSecret\n" }}
 {{- end }}
 {{- end }}
 

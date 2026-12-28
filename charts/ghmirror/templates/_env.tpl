@@ -20,6 +20,10 @@
 - name: GHM_OIDC_CLIENT_SECRET_FILE
   value: /etc/ghmirror/oidc/client-secret
 {{- end }}
+{{- if .Values.oidc.clientKey.existingSecret }}
+- name: GHM_OIDC_CLIENT_KEY_FILE
+  value: /etc/ghmirror/oidc/client-key.pem
+{{- end }}
 {{- with .Values.include }}
 - name: GHM_INCLUDE
   value: {{ join "," . | quote }}

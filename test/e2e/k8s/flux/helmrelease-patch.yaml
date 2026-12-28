@@ -16,8 +16,6 @@ spec:
     oidc:
       issuer: http://fakes.ghmirror.svc.cluster.local:8083
       clientId: ghmirror-test
-      clientSecret:
-        existingSecret: ghmirror-oidc
     exclude: ["acme/secret-*"]
     pollInterval: 5s
     imagePullSecrets: null

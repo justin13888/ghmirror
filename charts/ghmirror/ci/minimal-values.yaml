@@ -7,3 +7,5 @@ github:
 oidc:
   issuer: https://id.example.com
   clientId: ghmirror
+  clientSecret:
+    existingSecret: ghmirror-oidc
