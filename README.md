@@ -302,8 +302,9 @@ With compose the same settings are `GHM_*` variables in `.env`;
 
 ## Storage and retention
 
-- Everything lives in the one volume: the repositories and a small SQLite
-  file. Size it for the sum of your repositories plus what gets rewritten.
+- The repositories and a small SQLite file live in the one volume; only
+  [Git LFS objects](#git-lfs) can have another. Size it for the sum of your
+  repositories plus what gets rewritten.
 - History that is still upstream is never removed. Discarded history expires
   after `retention`, and so does a repository that was deleted, excluded or
   taken from the App for that long.
@@ -312,8 +313,10 @@ With compose the same settings are `GHM_*` variables in `.env`;
 - Grow the volume by raising `persistence.size`, if your StorageClass allows
   expansion. With `persistence.existingClaim`, resize that claim yourself.
 - Back up by snapshotting the volume (claim `data-ghmirror-0`; with compose
-  the volume `ghmirror_data`). Nothing else holds state. Uninstalling the
-  chart keeps the claim.
+  the volume `ghmirror_data`) and, if LFS objects have their own, that one too
+  (claim `ghmirror-lfs`; with compose what you mounted at `GHM_LFS_DIR`): it
+  can hold objects GitHub no longer has. Nothing else holds state.
+  Uninstalling the chart keeps both claims.
 
 ### Git LFS
 
