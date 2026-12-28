@@ -172,6 +172,9 @@ func (p *Pass) RemoveExpired(ctx context.Context) (int, error) {
 			errs = append(errs, fmt.Errorf("retention: %w", err))
 			continue
 		}
+		if err := p.state.ForgetUsage(ctx, row.ID); err != nil {
+			errs = append(errs, fmt.Errorf("retention: %w", err))
+		}
 		if had {
 			removed++
 			p.metrics.RemovedRepos.Inc()

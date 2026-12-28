@@ -87,9 +87,6 @@ func (r *Repo) SmallBlobs(ctx context.Context, tips, known []string, limit int64
 	if len(tips) == 0 {
 		return nil
 	}
-	parent := ctx
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
 	var in strings.Builder
 	for _, oid := range tips {
 		in.WriteString(oid + "\n")
@@ -97,46 +94,60 @@ func (r *Repo) SmallBlobs(ctx context.Context, tips, known []string, limit int64
 	for _, oid := range known {
 		in.WriteString("^" + oid + "\n")
 	}
-	// rev-list names the blobs, cat-file prints them. Closing a pipe with the
-	// error of one end stops the other.
-	names, namesIn := io.Pipe()
-	blobs, blobsIn := io.Pipe()
-	listed, printed := make(chan error, 1), make(chan error, 1)
-	go func() {
-		_, err := r.store.git.Run(ctx, gitx.Cmd{
-			Dir: r.dir,
-			Args: []string{
-				"rev-list", "--objects", "--no-object-names", "--filter=object:type=blob",
-				"--filter=blob:limit=" + strconv.FormatInt(limit, 10), "--filter-provided-objects", "--stdin",
-			},
-			Stdin: strings.NewReader(in.String()), Stdout: namesIn, Timeout: blobScanTimeout,
-		})
-		_ = namesIn.CloseWithError(err)
-		listed <- err
-	}()
-	go func() {
-		_, err := r.store.git.Run(ctx, gitx.Cmd{
-			Dir: r.dir, Args: []string{"cat-file", "--batch", "--buffer"},
-			Stdin: names, Stdout: blobsIn, Timeout: blobScanTimeout,
-		})
-		_ = names.CloseWithError(errScanStopped)
-		_ = blobsIn.CloseWithError(err)
-		printed <- err
-	}()
-	err := readBlobs(blobs, limit, fn)
-	if err != nil {
-		cancel()
+	list := []string{
+		"rev-list", "--objects", "--no-object-names", "--filter=object:type=blob",
+		"--filter=blob:limit=" + strconv.FormatInt(limit, 10), "--filter-provided-objects", "--stdin",
 	}
-	_ = blobs.CloseWithError(errScanStopped)
-	errPrint, errList := <-printed, <-listed
-	// Whichever failed first, the others only saw their pipe end: report all.
-	if err = errors.Join(errList, errPrint, err); parent.Err() != nil {
-		err = parent.Err()
-	}
+	err := r.catObjects(ctx, in.String(), list, []string{"cat-file", "--batch", "--buffer"},
+		func(out io.Reader) error { return readBlobs(out, limit, fn) })
 	if err != nil {
 		return fmt.Errorf("mirror: read small files of repository %d: %w", r.id, err)
 	}
 	return nil
+}
+
+// catObjects gives in to the git command list, which names objects, has the
+// git command cat print them, and calls read with what that prints. Without a
+// list, in names the objects itself. It ends the commands when read fails.
+func (r *Repo) catObjects(parent context.Context, in string, list, cat []string, read func(io.Reader) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	// Closing a pipe with the error of one end stops the other.
+	names, namesIn := io.Pipe()
+	objects, objectsIn := io.Pipe()
+	listed, printed := make(chan error, 1), make(chan error, 1)
+	var stdin io.Reader = names
+	if list == nil {
+		stdin = strings.NewReader(in)
+		listed <- nil
+	} else {
+		go func() {
+			_, err := r.store.git.Run(ctx, gitx.Cmd{
+				Dir: r.dir, Args: list, Stdin: strings.NewReader(in), Stdout: namesIn, Timeout: blobScanTimeout,
+			})
+			_ = namesIn.CloseWithError(err)
+			listed <- err
+		}()
+	}
+	go func() {
+		_, err := r.store.git.Run(ctx, gitx.Cmd{
+			Dir: r.dir, Args: cat, Stdin: stdin, Stdout: objectsIn, Timeout: blobScanTimeout,
+		})
+		_ = names.CloseWithError(errScanStopped)
+		_ = objectsIn.CloseWithError(err)
+		printed <- err
+	}()
+	err := read(objects)
+	if err != nil {
+		cancel()
+	}
+	_ = objects.CloseWithError(errScanStopped)
+	errPrint, errList := <-printed, <-listed
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	// Whichever failed first, the others only saw their pipe end: report all.
+	return errors.Join(errList, errPrint, err)
 }
 
 var errScanStopped = errors.New("the search has ended")

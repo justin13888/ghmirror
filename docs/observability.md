@@ -74,6 +74,10 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_retention_passes_total` | counter | `outcome` | Retention passes by outcome (ok, error). |
 | `ghmirror_retention_removed_repos_total` | counter | | Repositories removed because they were orphaned or skipped for longer than the retention window. |
 | `ghmirror_retention_removed_repo_bytes_total` | counter | | Disk bytes freed by removing repositories past the retention window. |
+| `ghmirror_storage_git_bytes` | gauge | `kind` | Disk bytes of the mirrored repositories by kind: live history, retained (only archived history reaches it) and other (indexes, snapshot logs, objects not yet cleaned up). |
+| `ghmirror_storage_lfs_bytes` | gauge | `kind` | Bytes of the stored Git LFS objects by kind: live, and retained (only archived history references them). Each object counts once. |
+| `ghmirror_storage_measurements_total` | counter | `outcome` | Measurements of what a repository takes on disk by outcome (ok, error). |
+| `ghmirror_storage_unmeasured_repos` | gauge | | Mirrored repositories whose disk usage has not been measured yet; the storage metrics leave them out. |
 | `ghmirror_auth_failures_total` | counter | `kind` | Refused authentication attempts by kind (callback, credential, session, csrf, rate_limited). |
 | `ghmirror_token_introspections_total` | counter | `outcome` | Questions to the identity provider about machine tokens by outcome (accepted, refused, error). |
 | `ghmirror_http_requests_total` | counter | `route`, `code` | Requests on the public port by route template and status code. |
@@ -96,6 +100,9 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_lfs_requests_total` | counter | `operation`, `outcome` | Requests of Git LFS clients by operation (batch, download) and outcome (ok, not_found, refused, unsynced, busy, canceled, error). |
 
 The `ghmirror_lfs_*` metrics stay at zero or absent while `GHM_LFS` is off.
+The `ghmirror_storage_*` metrics are set by the process that mirrors, after
+each sync cycle; a repository is measured at most once an hour. The storage
+pages show the same figures by organisation, repository and snapshot.
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never

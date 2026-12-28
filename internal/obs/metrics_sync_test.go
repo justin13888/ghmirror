@@ -18,4 +18,8 @@ func touchSync(m *Metrics) {
 	m.RetentionPasses.WithLabelValues("ok").Inc()
 	m.RemovedRepos.Inc()
 	m.RemovedRepoBytes.Add(1)
+	m.StorageGit.WithLabelValues("live").Set(1)
+	m.StorageLFS.WithLabelValues("live").Set(1)
+	m.StorageMeasurements.WithLabelValues("ok").Inc()
+	m.StorageUnmeasured.Set(1)
 }
