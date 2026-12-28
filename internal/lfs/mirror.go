@@ -289,7 +289,12 @@ func (m *Mirror) scan(ctx context.Context, id int64, row state.LFSRepo) (searche
 			return true, ctx.Err()
 		}
 		if whole = err != nil || !kept; whole {
-			m.log.InfoContext(ctx, "lfs: history searched before is gone; searching all of it again", "repo_id", id)
+			attrs := []any{"repo_id", id}
+			if err != nil {
+				// Not only an object that is gone: git may have failed.
+				attrs = append(attrs, "error", err.Error())
+			}
+			m.log.InfoContext(ctx, "lfs: history searched before is gone; searching all of it again", attrs...)
 		}
 	}
 	if whole {

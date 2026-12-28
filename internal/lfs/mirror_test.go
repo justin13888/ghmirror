@@ -1,8 +1,10 @@
 package lfs
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -166,6 +168,40 @@ func TestRecover(t *testing.T) {
 	}
 	if n := e.Upstream.LFSDownloads(kept); n != 1 {
 		t.Errorf("the kept object was downloaded %d times", n)
+	}
+}
+
+// When history searched before cannot be found in what is mirrored now, all of
+// it is searched again. The log says why if git failed to compare the two.
+func TestWholeSearchLogsWhy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		searched func(e *env, first string) string
+		failed   bool
+	}{
+		"git fails": {func(*env, string) string { return strings.Repeat("1", 40) }, true},
+		// No tip leads to a tree by itself, so it counts as history that is gone.
+		"not reachable": {func(e *env, first string) string { return e.up.Rev(first + "^{tree}") }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.up.CommitLFS("main", "model", []byte("model"))
+			first := e.up.Rev("refs/heads/main")
+			e.up.CommitLFS("main", "another", []byte("another"))
+			scan := state.LFSRepo{Tips: []string{tc.searched(e, first)}}
+			if err := e.State.RecordLFSScan(ctx, 1, scan, nil, true); err != nil {
+				t.Fatal(err)
+			}
+			var log bytes.Buffer
+			e.m.log = slog.New(slog.NewTextHandler(&log, nil))
+			if err := e.sync(); err != nil || !e.stored("model") || !e.stored("another") {
+				t.Fatalf("%v, stored %v and %v", err, e.stored("model"), e.stored("another"))
+			}
+			if out := log.String(); !strings.Contains(out, "searching all of it again") ||
+				strings.Contains(out, "error=") != tc.failed ||
+				strings.Contains(out, "compare history of repository 1") != tc.failed {
+				t.Errorf("logged %q, want an error: %v", out, tc.failed)
+			}
+		})
 	}
 }
 
