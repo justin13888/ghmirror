@@ -15,6 +15,12 @@
   --add: #dafbe1;
   --del: #ffebe9;
   --hunk: #ddf4ff;
+  --live: #257de0;
+  --retained: #f47230;
+  --lfs: #00b894;
+  --other: #818b98;
+  --foreign: #c8d1da;
+  --cell: #cce3fd;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 @media (prefers-color-scheme: dark) {
@@ -31,6 +37,12 @@
     --add: #12261e;
     --del: #25171c;
     --hunk: #121d2f;
+    --live: #338ced;
+    --retained: #e76624;
+    --lfs: #00a888;
+    --other: #7d8590;
+    --foreign: #484f58;
+    --cell: #0e3d7e;
   }
 }
 * { box-sizing: border-box; }
@@ -182,6 +194,66 @@ pre.plain, pre.message { white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown blockquote { margin: 0.5rem 0; padding: 0 1rem; color: var(--muted); border-left: 4px solid var(--line); }
 .markdown h1, .markdown h2 { padding-bottom: 0.2rem; border-bottom: 1px solid var(--line); }
 .markdown :not(pre) > code { padding: 0.1rem 0.3rem; background: var(--soft); border-radius: 4px; }
+
+/* Storage pages. The charts are SVG in the page; every colour has a name in a
+   legend and a figure in a table. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+.tiles div { padding: 0.6rem 0.9rem; border: 1px solid var(--line); border-radius: 6px; }
+.tiles dt { color: var(--muted); font-size: 0.85rem; }
+.tiles dd { margin: 0; }
+.tiles strong { display: block; font-size: 1.5rem; line-height: 1.3; }
+.tiles .muted { font-size: 0.8rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.2rem 1.25rem; margin: 0.5rem 0; padding: 0; list-style: none; font-size: 0.875rem; }
+.key { display: inline-block; width: 0.75rem; height: 0.75rem; margin-right: 0.4rem; border-radius: 2px; }
+.key.s-free { border: 1px solid var(--muted); }
+.s-live { fill: var(--live); background: var(--live); }
+.s-retained { fill: var(--retained); background: var(--retained); }
+.s-lfs, .s-lfs-retained { fill: var(--lfs); background: var(--lfs); }
+.s-lfs-retained { opacity: 0.55; }
+.s-other { fill: var(--other); background: var(--other); }
+.s-foreign { fill: var(--foreign); background: var(--foreign); }
+.s-free { fill: var(--soft); background: var(--soft); }
+figure.card { margin: 1rem 0; }
+figcaption { font-weight: 600; }
+.chart { display: block; max-width: 100%; }
+.plot { display: flex; }
+.axis { flex: none; }
+.plot .chart { flex: 1; min-width: 0; }
+.chart text, .axis text { fill: var(--fg); font: 12px system-ui, sans-serif; }
+.chart .tick, .axis .tick { fill: var(--muted); }
+.chart .grid { stroke: var(--line); }
+.chart .mark { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 4 3; }
+.chart .hit { fill: transparent; }
+.chart .hit:hover { fill: var(--fg); fill-opacity: 0.12; }
+.bar { border-radius: 4px; background: var(--soft); }
+.bar rect, .trend polygon { stroke: var(--bg); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.spark { display: inline-block; vertical-align: middle; }
+.spark polyline { fill: none; stroke: var(--live); stroke-width: 2; }
+.treemap .cell { fill: var(--cell); stroke: var(--bg); stroke-width: 2; }
+.treemap .org { fill: var(--soft); }
+.treemap .rest { fill: var(--line); }
+.treemap .label { font-size: 13px; pointer-events: none; }
+.treemap .size { fill: var(--fg); font-size: 12px; }
+.treemap a:hover .cell { stroke: var(--link); }
+.treemap a:focus { outline: none; }
+.treemap a:focus-visible .cell { stroke: var(--link); stroke-width: 6; }
+.narrow { display: none; }
+.scroll { overflow-x: auto; }
+details { margin: 0.5rem 0; }
+summary { cursor: pointer; color: var(--link); }
+a:focus-visible, button:focus-visible, summary:focus-visible, .scroll:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+table.storage td.name { min-width: 12rem; }
+table.storage .bars { width: 20%; min-width: 7rem; }
+table.storage td.bars { vertical-align: middle; }
+td.trend, td.when { white-space: nowrap; font-size: 0.85rem; }
+
+@media (max-width: 50rem) {
+  .treemap.wide { display: none; }
+  .treemap.narrow { display: block; }
+}
+@media (forced-colors: active) {
+  .chart, .key { forced-color-adjust: none; }
+}
 
 @media (max-width: 40rem) {
   main { padding: 0.75rem; }

@@ -1,0 +1,37 @@
+{{define "content"}}{{with .Data}}
+<h1>Storage</h1>
+{{if .Measured}}{{if .Waiting}}<p class="notice">{{.Waiting}} mirrored {{if eq .Waiting 1}}repository has{{else}}repositories have{{end}} not been measured yet and {{if eq .Waiting 1}}is{{else}}are{{end}} missing below.</p>{{end}}
+{{template "tiles" .Tiles}}
+{{else}}<p class="notice">Not measured yet. {{if .Waiting}}{{.Waiting}} mirrored {{if eq .Waiting 1}}repository waits{{else}}repositories wait{{end}}: sizes{{else}}Nothing has been mirrored so far. Sizes{{end}} are measured in the background, after a repository's sync.</p>{{end}}
+{{range .Meters}}<section class="card">
+<h2>{{.Title}}</h2>
+{{if .Alert}}<p class="error">{{.Alert}}</p>{{end}}
+{{.Chart}}
+{{template "legend" .Legend}}
+<p class="muted">{{range .Notes}}{{.}} {{end}}</p>
+</section>
+{{end}}
+{{if .Measured}}<section class="card">
+<h2>By organisation and repository</h2>
+{{range .Treemaps}}{{.}}{{end}}
+<p class="muted">The area is the size on disk{{if .LFS}}, with the Git LFS objects a repository references. One that several reference counts in each here, and once in the totals{{end}}.</p>
+<details><summary>Show as a table</summary>
+<div class="scroll" role="region" aria-label="Sizes in the chart" tabindex="0"><table class="list">
+<thead><tr><th>Repository</th><th class="num">Size</th></tr></thead>
+<tbody>{{range .Cells}}<tr><td class="name">{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td class="num">{{.Size}}</td></tr>
+{{end}}</tbody></table></div></details>
+</section>
+{{template "trend" .Trend}}
+<h2>Organisations</h2>
+{{template "storagelegend" .LFS}}
+<div class="scroll" role="region" aria-label="Organisations by size" tabindex="0"><table class="list storage">
+<thead><tr><th>Organisation</th><th class="num">Repositories</th><th class="bars">Split</th><th class="num">Git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Retained</th><th class="num">Total</th></tr></thead>
+<tbody>{{$lfs := .LFS}}{{range .Orgs}}<tr>
+<td class="name"><a href="{{.URL}}">{{.Name}}</a></td><td class="num">{{.Repos}}</td><td class="bars">{{.Bar}}</td><td class="num">{{.Git}}</td>{{if $lfs}}<td class="num">{{.LFS}}</td>{{end}}<td class="num">{{.Retained}}</td><td class="num">{{.Total}}</td>
+</tr>
+{{else}}<tr><td class="muted" colspan="7">There are no more.</td></tr>
+{{end}}</tbody></table></div>
+{{template "sizepager" .Pager}}
+<h2>Largest repositories</h2>
+{{template "storagerows" .Largest}}{{end}}
+{{end}}{{end}}

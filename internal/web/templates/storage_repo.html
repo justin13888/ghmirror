@@ -1,0 +1,35 @@
+{{define "content"}}{{with .Data}}
+<h2>Storage</h2>
+{{if not .Measured}}<p class="notice">Not measured yet. Sizes are measured in the background, after a sync.</p>
+{{else}}<p class="muted">Measured {{template "time" .At}}. Part of <a href="{{.OrgURL}}">{{.Org}}</a>.</p>
+{{template "tiles" .Tiles}}
+<section class="card">
+<h2>What it holds</h2>
+{{.Split}}
+{{template "legend" .Legend}}
+<p class="muted">Live is what the branches and tags of upstream reach. Retained is what upstream discarded and only the archive still reaches. Overhead is indexes, the snapshot log and what is not cleaned up yet.</p>
+</section>
+{{template "trend" .Trend}}
+<h2>Snapshots</h2>
+{{if .Unattributed}}<p class="notice">Too much history separates the snapshots of this repository to say what each of them holds.</p>
+{{else if .Snapshots}}<p class="muted">Snapshots share most of what they hold. "References" is everything a snapshot needs; "alone" is what no other snapshot, archived tip or live branch needs: the space freed when this one expires.</p>
+{{if .Own}}<figure class="card"><figcaption>Held by each snapshot alone</figcaption>
+{{.Own}}
+<ul class="legend"><li><span class="key s-retained"></span>Git</li>{{if .LFS}}<li><span class="key s-lfs"></span>Git LFS</li>{{end}}</ul></figure>
+{{else}}<p class="notice">No snapshot here holds anything alone: nothing is freed when just one of them expires.</p>{{end}}
+<figure class="card"><figcaption>Referenced by each snapshot</figcaption>
+{{.Referenced}}
+<ul class="legend"><li><span class="key s-live"></span>Git</li>{{if .LFS}}<li><span class="key s-lfs"></span>Git LFS</li>{{end}}</ul></figure>{{end}}
+{{if .Snapshots}}{{$lfs := .LFS}}<div class="scroll" role="region" aria-label="What each snapshot holds" tabindex="0"><table class="list">
+<thead><tr><th>Snapshot</th><th class="num">References, git</th>{{if $lfs}}<th class="num">References, LFS</th>{{end}}<th class="num">Alone, git</th>{{if $lfs}}<th class="num">Alone, LFS</th>{{end}}<th>Expires</th></tr></thead>
+<tbody>{{range .Snapshots}}<tr>
+<td class="when"><a href="{{.URL}}">{{.When.Abs}}</a></td>
+{{if .Expired}}<td colspan="{{if $lfs}}5{{else}}3{{end}}"><span class="badge status-expired">expired</span> <span class="muted">a part of it has been removed</span></td>
+{{else if .Git}}<td class="num">{{.Git}}</td>{{if $lfs}}<td class="num">{{.LFS}}</td>{{end}}<td class="num">{{.GitOwn}}</td>{{if $lfs}}<td class="num">{{.LFSOwn}}</td>{{end}}<td class="when">{{.Freed}}</td>
+{{else}}<td class="muted" colspan="{{if $lfs}}5{{else}}3{{end}}">not attributed</td>{{end}}
+</tr>
+{{end}}</tbody></table></div>
+{{template "sizepager" .Pager}}
+{{if and (not .Pager.NextURL) (lt .Shown .Logged)}}<p class="notice">Only the newest {{.Shown}} of {{.Logged}} snapshots are measured one by one.</p>{{end}}
+{{else}}<p class="notice">Nothing has been observed in this repository yet.</p>{{end}}
+{{end}}{{end}}{{end}}
