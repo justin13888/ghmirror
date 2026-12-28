@@ -37,6 +37,9 @@ fakes_admin_post() { k exec deploy/fakes -- wget -q -T 10 -O - --post-data= "htt
 # lets scrape it.
 ops() { k exec deploy/fakes -- wget -q -T 10 -O - "http://ghmirror-ops.$ns.svc.cluster.local:9090$1"; }
 
+# ops_answers: one new connection to the ops Service got its answer.
+ops_answers() { [ "$(ops /healthz)" = ok ]; }
+
 # metric <series>: the sample's value, or nothing when the series is absent.
 metric() { ops /metrics | awk -v series="$1" '$1 == series { print $2 }'; }
 
@@ -98,7 +101,14 @@ check_flux_ready() {
   k rollout status statefulset/ghmirror --timeout=300s
   k wait pod/ghmirror-0 --for=condition=Ready --timeout=120s
   [ "$(k get statefulset ghmirror -o jsonpath='{.spec.replicas}')" = 1 ] || fail "the StatefulSet does not have exactly one replica"
-  [ "$(ops /healthz)" = ok ] || fail "/healthz on the ops Service did not answer ok"
+  # Ready is the kubelet's own probe; it does not promise that another pod can
+  # connect through the Service yet. On CI that first connection has hung for
+  # all of its 10 seconds while the pod was healthy, so new ones get a minute.
+  # The first is made outside wait_until, which would hide its error.
+  if ! ops_answers; then
+    echo "e2e:k8s: the first request to the ops Service failed; trying again for 60s" >&2
+    wait_until 60 "/healthz on the ops Service to answer ok" ops_answers
+  fi
   ops /readyz | grep -q '"status":"ready"' || fail "/readyz is not ready: $(ops /readyz)"
 }
 
