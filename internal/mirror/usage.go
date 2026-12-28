@@ -48,8 +48,10 @@ type UsageOptions struct {
 	Attachment func(content []byte) (Attachment, bool)
 	// AttachmentLimit is the size such a file is smaller than.
 	AttachmentLimit int64
-	// maxObjects overrides maxUsageObjects in tests.
-	maxObjects int
+	// maxObjects and maxSnapshots override maxUsageObjects and
+	// maxUsageSnapshots in tests.
+	maxObjects   int
+	maxSnapshots int
 }
 
 // Usage is what a repository's data takes on disk. Objects count as they are
@@ -148,6 +150,9 @@ func (r *Repo) usage(ctx context.Context, opts UsageOptions) (u Usage, err error
 		return u, err
 	}
 	limit := min(max(maxUsageRefs/max(len(st.live), 1), minUsageSnapshots), maxUsageSnapshots)
+	if opts.maxSnapshots > 0 {
+		limit = opts.maxSnapshots
+	}
 	// One more: what the oldest measured one shares with it is not its own.
 	snaps, refMaps, err := r.snapshots(ctx, limit+1)
 	if err != nil {

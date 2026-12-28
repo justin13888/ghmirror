@@ -333,6 +333,28 @@ func TestUsageUnattributed(t *testing.T) {
 	}
 }
 
+// Of a long log only the newest snapshots are measured. What the oldest of
+// them shares with the one before is not its own.
+func TestUsageOfTheNewestSnapshots(t *testing.T) {
+	e := newEnv(t)
+	r, u := e.repo(1), e.up.Create("w")
+	files := map[string]string{}
+	for i, size := range []int{1000, 40_000, 10_000} { // each keeps what was there
+		files[strconv.Itoa(i)] = noise(uint64(i), size)
+		commitTree(u, "main", files)
+		e.sync(r, u)
+	}
+	commitTree(u, "main", map[string]string{"new": noise(9, 5000)}, "")
+	e.sync(r, u)
+	all, got := e.usage(r, UsageOptions{}), e.usage(r, UsageOptions{maxSnapshots: 2})
+	if got.Logged != 4 || !slices.Equal(got.Snapshots, all.Snapshots[:2]) || got.Live != all.Live || got.Retained != all.Retained {
+		t.Errorf("the newest two: %+v\nall: %+v", got, all)
+	}
+	if own := got.Snapshots[1].Exclusive; own < 10_000 || own > 11_000 {
+		t.Errorf("the oldest measured one alone holds %d bytes, want 10000 and little more", own)
+	}
+}
+
 func TestUsageKey(t *testing.T) {
 	e := newEnv(t)
 	r, u := e.repo(1), e.up.Create("w")
