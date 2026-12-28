@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 cluster="${E2E_CLUSTER:-ghmirror-e2e}"
 registry_port="${E2E_REGISTRY_PORT:-5111}"
 log_dir="${E2E_LOG_DIR:-e2e-k8s-logs}"
-k3s_image="docker.io/rancher/k3s:v1.37.2-k3s1"
+k3s_image="docker.io/rancher/k3s:v1.37.4-k3s1"
 # The version release-please gives the first release (release-please-config.json):
 # the README's `semver: "0.x"` has to select it.
 chart_version="0.1.0"

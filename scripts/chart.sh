@@ -10,8 +10,8 @@ set -eu
 chart=charts/ghmirror
 
 # The oldest Kubernetes the chart supports (Chart.yaml kubeVersion) and the
-# newest one the pinned kubectl and k3s match.
-kube_versions="${KUBE_VERSIONS:-1.29.0 1.37.0}"
+# newest one, which the pinned kubectl matches (k3s may trail by one minor).
+kube_versions="${KUBE_VERSIONS:-1.29.0 1.38.0}"
 
 # Every object is validated, in two passes, because kubeconform does not
 # remember that a schema location lacks a kind and would ask it again on
@@ -25,7 +25,7 @@ kube_versions="${KUBE_VERSIONS:-1.29.0 1.37.0}"
 # so nothing is ever skipped silently; missing schemas are an error.
 crd_kinds="HTTPRoute,ServiceMonitor,PrometheusRule"
 builtin_kinds="StatefulSet,Service,ServiceAccount,Ingress,NetworkPolicy"
-crd_catalog_ref=89c736bdde38b5fecd0f8436ec5f3aa3679a3b86
+crd_catalog_ref=b2fda0af6c83ddb67f0f3190d0170c5daac622e6
 crd_schemas="https://raw.githubusercontent.com/datreeio/CRDs-catalog/${crd_catalog_ref}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
 # Downloaded schemas are kept, so a second run needs no network.
