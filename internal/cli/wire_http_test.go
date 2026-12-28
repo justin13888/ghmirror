@@ -128,6 +128,7 @@ func TestServePublicServerFailures(t *testing.T) {
 	for name, tc := range map[string]struct{ env, want string }{
 		"port in use":    {"GHM_HTTP_ADDR=" + taken, "http server: listen on " + taken},
 		"missing secret": {"GHM_OIDC_CLIENT_SECRET_FILE=/nonexistent/secret", "read secret file"},
+		"no secret":      {"GHM_OIDC_CLIENT_SECRET_FILE=", "exactly one of GHM_OIDC_CLIENT_SECRET_FILE and GHM_OIDC_CLIENT_KEY_FILE"},
 	} {
 		s := startServe(t, githubEnviron(gh, t.TempDir(), tc.env), wireServe, nil)
 		if code := s.wait(); code != ExitFailure || !strings.Contains(s.stderr.String(), tc.want) {
@@ -144,11 +145,11 @@ func TestCheckOIDC(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("s3cret-value\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	environ := githubEnviron(gh, t.TempDir(), "GHM_OIDC_ISSUER="+idp.URL)
+	environ := githubEnviron(gh, t.TempDir(), "GHM_OIDC_ISSUER="+idp.URL, "GHM_OIDC_CLIENT_SECRET_FILE="+secret)
 
 	code, out, _ := runMain(t, environ, "check")
 	status, detail := reportLine(t, out, CheckOIDC)
-	if code != ExitOK || status != "ok" || !strings.Contains(detail, "issuer "+idp.URL+" answers discovery") || !strings.Contains(detail, "public client") {
+	if code != ExitOK || status != "ok" || !strings.Contains(detail, "issuer "+idp.URL+" answers discovery") || !strings.Contains(detail, "client secret") || strings.Contains(out, "s3cret-value") {
 		t.Fatalf("exit %d: %s %q", code, status, detail)
 	}
 	for _, line := range []string{
@@ -160,10 +161,6 @@ func TestCheckOIDC(t *testing.T) {
 		}
 	}
 
-	code, out, _ = runMain(t, append(environ, "GHM_OIDC_CLIENT_SECRET_FILE="+secret), "check")
-	if _, detail := reportLine(t, out, CheckOIDC); code != ExitOK || !strings.Contains(detail, "confidential client") || strings.Contains(out, "s3cret-value") {
-		t.Errorf("with a secret: exit %d, %q", code, detail)
-	}
 	code, out, _ = runMain(t, append(environ, "GHM_OIDC_CLIENT_SECRET_FILE=/nonexistent/secret"), "check")
 	if status, detail := reportLine(t, out, CheckOIDC); code != ExitFailure || status != "FAIL" || !strings.Contains(detail, "read secret file") {
 		t.Errorf("missing secret: exit %d, %s %q", code, status, detail)
@@ -178,5 +175,71 @@ func TestCheckOIDC(t *testing.T) {
 	code, out, _ = runMain(t, append(environ, "GHM_OIDC_ISSUER="+gh.URL), "check")
 	if status, _ := reportLine(t, out, CheckOIDC); code != ExitFailure || status != "FAIL" {
 		t.Errorf("not an issuer: exit %d, %s", code, status)
+	}
+}
+
+// strictEnviron is the environment of a process with a client key for the
+// provider.
+func strictEnviron(t *testing.T, gh *fakegithub.Server, idp *fakeoidc.Provider) []string {
+	t.Helper()
+	return githubEnviron(gh, t.TempDir(), "GHM_OIDC_ISSUER="+idp.URL, "GHM_OIDC_CLIENT_ID="+idp.ClientID,
+		"GHM_OIDC_CLIENT_SECRET_FILE=", "GHM_OIDC_CLIENT_KEY_FILE="+idp.ClientKeyFile(t))
+}
+
+// With a client key the check prints the public half, which has to be
+// registered at the provider, and fails at one that cannot work with it.
+func TestCheckOIDCWithAClientKey(t *testing.T) {
+	idp := fakeoidc.New(t)
+	environ := strictEnviron(t, fakegithub.New(t, clock.System{}), idp)
+	code, out, _ := runMain(t, environ, "check")
+	status, detail := reportLine(t, out, CheckOIDC)
+	if code != ExitOK || status != "ok" || !strings.Contains(detail, "client key (FAPI 2.0") {
+		t.Fatalf("exit %d: %s %q", code, status, detail)
+	}
+	for _, line := range []string{`public key to register {"kty":"OKP","crv":"Ed25519","x":"`, "pushed request endpoint " + idp.URL + "/par"} {
+		if !strings.Contains(out, line) {
+			t.Errorf("the report lacks %q:\n%s", line, out)
+		}
+	}
+	idp.SetFaults(fakeoidc.Faults{OtherAlgorithms: true})
+	code, out, _ = runMain(t, environ, "check")
+	if status, detail := reportLine(t, out, CheckOIDC); code != ExitFailure || status != "FAIL" || !strings.Contains(detail, "EdDSA in") {
+		t.Errorf("without EdDSA: exit %d, %s\n%s", code, status, out)
+	}
+	code, out, _ = runMain(t, append(environ, "GHM_OIDC_CLIENT_KEY_FILE=/nonexistent/key"), "check")
+	if status, detail := reportLine(t, out, CheckOIDC); code != ExitFailure || status != "FAIL" || !strings.Contains(detail, "read client key file") {
+		t.Errorf("missing key: exit %d, %s %q", code, status, detail)
+	}
+}
+
+// With a client key `serve` refuses a provider whose metadata lacks the
+// key's algorithm, and starts while the provider does not answer.
+func TestServeChecksTheProviderForAClientKey(t *testing.T) {
+	gh := fakegithub.New(t, clock.System{})
+	idp := fakeoidc.New(t)
+	idp.SetFaults(fakeoidc.Faults{OtherAlgorithms: true})
+	s := startServe(t, strictEnviron(t, gh, idp), wireServe, nil)
+	if code := s.wait(); code != ExitFailure || !strings.Contains(s.stderr.String(), "EdDSA in token_endpoint_auth_signing_alg_values_supported") {
+		t.Errorf("without EdDSA: exit %d\n%s", code, s.stderr.String())
+	}
+	for name, tt := range map[string]struct {
+		faults fakeoidc.Faults
+		warned bool
+	}{
+		"up":   {fakeoidc.Faults{}, false},
+		"down": {fakeoidc.Faults{DiscoveryError: true}, true},
+	} {
+		idp := fakeoidc.New(t)
+		idp.SetFaults(tt.faults)
+		s := startServe(t, strictEnviron(t, gh, idp), wireServe, nil)
+		s.components()
+		s.stderr.waitFor(t, `"msg":"all services started"`)
+		if warned := strings.Contains(s.stderr.String(), "could not be checked at startup"); warned != tt.warned {
+			t.Errorf("%s: warned = %v, want %v", name, warned, tt.warned)
+		}
+		s.cancel()
+		if code := s.wait(); code != ExitOK {
+			t.Errorf("%s: exit %d\n%s", name, code, s.stderr.String())
+		}
 	}
 }

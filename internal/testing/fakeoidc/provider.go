@@ -1,16 +1,15 @@
 // Package fakeoidc is an in-process OpenID Connect provider for tests:
 // discovery, an authorization endpoint that approves a configurable user
 // without asking, a token endpoint that enforces PKCE (and a client secret
-// when one is set), a JWKS and RS256 ID tokens. Faults make it misbehave in
+// when one is set), a JWKS and RS256 ID tokens. With RequireClientKey it
+// enforces FAPI 2.0 instead (strict.go). Faults make it misbehave in
 // the ways a relying party must survive.
 package fakeoidc
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +22,9 @@ import (
 
 // DefaultClientID is the client every new Provider knows.
 const DefaultClientID = "ghmirror-test"
+
+// DefaultClientSecret is the secret ClientSecretFile demands.
+const DefaultClientSecret = "fakeoidc-client-secret" //nolint:gosec // G101: a fixture
 
 // User is who the provider signs in.
 type User struct {
@@ -64,6 +66,19 @@ type Faults struct {
 	UserinfoWrongSubject bool
 	// NoUserinfoEndpoint leaves userinfo_endpoint out of discovery.
 	NoUserinfoEndpoint bool
+
+	// The rest apply with RequireClientKey only.
+
+	// OtherAlgorithms lists only ES256 in the metadata.
+	OtherAlgorithms bool
+	// OmitResponseIssuer leaves iss out of the redirect to the client, and
+	// WrongResponseIssuer names another provider there.
+	OmitResponseIssuer  bool
+	WrongResponseIssuer bool
+	// DemandNonce refuses DPoP proofs without the provider's nonce.
+	DemandNonce bool
+	// BearerToken says that the access token is not bound to the key.
+	BearerToken bool
 }
 
 type grant struct {
@@ -89,6 +104,8 @@ type Provider struct {
 	codes        map[string]grant
 	tokenHits    int
 	userinfoHits int
+	pushHits     int
+	strict       *strict // nil unless RequireClientKey was called
 }
 
 // New starts a provider that signs in a default user and demands no client
@@ -104,6 +121,7 @@ func New(tb testing.TB) *Provider {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", p.discovery)
 	mux.HandleFunc("/authorize", p.authorize)
+	mux.HandleFunc("/par", p.push)
 	mux.HandleFunc("/token", p.token)
 	mux.HandleFunc("/keys", p.keys)
 	mux.HandleFunc("/userinfo", p.userinfo)
@@ -162,7 +180,7 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 
 func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
-	faults := p.faults
+	faults, strict := p.faults, p.strict
 	p.mu.Unlock()
 	if faults.DiscoveryError {
 		http.Error(w, "discovery is down", http.StatusInternalServerError)
@@ -181,6 +199,9 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	if !faults.NoUserinfoEndpoint {
 		doc["userinfo_endpoint"] = p.URL + "/userinfo"
 	}
+	if strict != nil {
+		strict.describe(doc, p.URL, faults)
+	}
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -197,13 +218,17 @@ func (p *Provider) UserinfoHits() int {
 func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.userinfoHits++
-	faults, user := p.faults, p.user
+	faults, user, strict := p.faults, p.user, p.strict != nil
 	p.mu.Unlock()
 	if faults.UserinfoError {
 		http.Error(w, "userinfo is down", http.StatusInternalServerError)
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer "+accessToken {
+	if strict {
+		if !p.checkTokenUse(w, r) {
+			return
+		}
+	} else if r.Header.Get("Authorization") != "Bearer "+accessToken {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		http.Error(w, "invalid token", http.StatusUnauthorized)
 		return
@@ -223,7 +248,11 @@ func (p *Provider) keys(w http.ResponseWriter, _ *http.Request) {
 // authorize approves the configured user at once and redirects back with a
 // single-use code.
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	q, err := p.pushedRequest(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	redirect, err := url.Parse(q.Get("redirect_uri"))
 	switch {
 	case err != nil || !redirect.IsAbs():
@@ -243,10 +272,16 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
-	faults := p.faults
+	faults, strict := p.faults, p.strict != nil
 	p.mu.Unlock()
 
 	out := url.Values{}
+	if strict && !faults.OmitResponseIssuer {
+		out.Set("iss", p.URL)
+		if faults.WrongResponseIssuer {
+			out.Set("iss", "https://another-issuer.example")
+		}
+	}
 	state := q.Get("state")
 	if faults.TamperState {
 		state += "-tampered"
@@ -256,12 +291,7 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		out.Set("error", "access_denied")
 		out.Set("error_description", "<script>alert('denied')</script>")
 	} else {
-		raw := make([]byte, 16)
-		if _, err := rand.Read(raw); err != nil {
-			http.Error(w, "no randomness", http.StatusInternalServerError)
-			return
-		}
-		code := hex.EncodeToString(raw)
+		code := randomHex()
 		p.mu.Lock()
 		p.codes[code] = grant{
 			challenge:   q.Get("code_challenge"),
@@ -293,7 +323,7 @@ func clientAuth(r *http.Request) (id, secret string) {
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.tokenHits++
-	faults, secret, user, now := p.faults, p.clientSecret, p.user, p.now()
+	faults, secret, user, now, strict := p.faults, p.clientSecret, p.user, p.now(), p.strict != nil
 	p.mu.Unlock()
 	if faults.TokenError {
 		http.Error(w, "token endpoint is down", http.StatusInternalServerError)
@@ -303,8 +333,11 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
 		return
 	}
-	id, got := clientAuth(r)
-	if id != p.ClientID || (secret != "" && subtle.ConstantTimeCompare([]byte(got), []byte(secret)) != 1) {
+	if strict {
+		if !p.checkTokenRequest(w, r) {
+			return
+		}
+	} else if id, got := clientAuth(r); id != p.ClientID || (secret != "" && subtle.ConstantTimeCompare([]byte(got), []byte(secret)) != 1) {
 		oauthError(w, http.StatusUnauthorized, "invalid_client")
 		return
 	}
@@ -355,6 +388,9 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"access_token": accessToken, "token_type": "Bearer", "expires_in": 300}
+	if strict && !faults.BearerToken {
+		resp["token_type"] = "DPoP"
+	}
 	if !faults.OmitIDToken {
 		resp["id_token"] = idToken
 	}

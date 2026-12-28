@@ -37,21 +37,24 @@ func readAll(t *testing.T, resp *http.Response) string {
 
 // A browser with a cookie jar goes from a protected page through the
 // identity provider and back, mints a clone credential, uses it, and signs
-// out; with a public client and with a client secret.
+// out; with a client secret and with a client key.
 func TestRoundTripWithCookieJar(t *testing.T) {
-	for _, secret := range []string{"", "s3cret/+ value"} {
-		name := "public client"
-		if secret != "" {
-			name = "client secret"
-		}
+	for name, start := range map[string]func(*testing.T, string) *env{
+		"client secret": func(t *testing.T, publicURL string) *env {
+			const secret = "s3cret/+ value"
+			e := newEnv(t, publicURL, func(o *Options) { o.ClientSecret = secret })
+			e.idp.SetClientSecret(secret)
+			return e
+		},
+		"client key": newStrictEnv,
+	} {
 		t.Run(name, func(t *testing.T) {
 			var current atomic.Pointer[env]
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				current.Load().h.ServeHTTP(w, r)
 			}))
 			defer srv.Close()
-			e := newEnv(t, srv.URL, func(o *Options) { o.ClientSecret = secret })
-			e.idp.SetClientSecret(secret)
+			e := start(t, srv.URL)
 			current.Store(e)
 
 			jar, err := cookiejar.New(nil)
@@ -158,7 +161,9 @@ func TestCallbackRefusesFaultyProvider(t *testing.T) {
 		{"expired token", fakeoidc.Faults{Expired: true}, http.StatusUnauthorized, 1},
 		{"bad signature", fakeoidc.Faults{BadSignature: true}, http.StatusUnauthorized, 1},
 		{"no id_token", fakeoidc.Faults{OmitIDToken: true}, http.StatusUnauthorized, 1},
-		{"token endpoint down", fakeoidc.Faults{TokenError: true}, http.StatusBadGateway, 1},
+		// Twice: with the secret in the header, then in the form, because
+		// how the provider takes it is not known yet.
+		{"token endpoint down", fakeoidc.Faults{TokenError: true}, http.StatusBadGateway, 2},
 		{"tampered state", fakeoidc.Faults{TamperState: true}, http.StatusBadRequest, 0},
 		{"access denied", fakeoidc.Faults{DenyAuthorize: true}, http.StatusUnauthorized, 0},
 	} {
@@ -327,7 +332,7 @@ func TestDiscoveryFailureAndRecovery(t *testing.T) {
 	cb := e3.approve(idpURL)
 	e3.idp.SetFaults(fakeoidc.Faults{DiscoveryError: true})
 	fresh, err := New(Options{
-		PublicURL: testPublicURL, Issuer: e3.idp.URL, ClientID: e3.idp.ClientID, Key: testKey(), Clock: e3.clock,
+		PublicURL: testPublicURL, Issuer: e3.idp.URL, ClientID: e3.idp.ClientID, ClientSecret: "s", Key: testKey(), Clock: e3.clock,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -49,9 +49,11 @@ type Options struct {
 	Issuer string
 	// ClientID is the OAuth client ID.
 	ClientID string
-	// ClientSecret is optional: empty means a public client, which PKCE
-	// alone protects.
+	// ClientSecret or ClientKey proves this service to the provider;
+	// exactly one is set. A key turns the strict mode on, for providers
+	// that enforce FAPI 2.0.
 	ClientSecret string
+	ClientKey    *ClientKey
 	// Key is the HMAC key (datadir.Layout.SessionKey), at least 32 bytes.
 	Key []byte
 	// Clock is the wall clock when nil.
@@ -75,13 +77,15 @@ type Auth struct {
 	issuer    string
 	clientID  string
 	secret    string
+	key       *ClientKey // nil with a secret
 	signer    signer
 	clock     clock.Clock
 	log       *slog.Logger
 	metrics   *obs.Metrics
 	client    *http.Client
 	limiter   *limiter
-	// exchangeSlots bounds concurrent token exchanges with the provider.
+	// exchangeSlots bounds concurrent token exchanges with the provider,
+	// and pushed sign-in requests.
 	exchangeSlots chan struct{}
 	pages         *pages
 
@@ -97,6 +101,8 @@ type oidcProvider struct {
 	verifier *oidc.IDTokenVerifier
 	// provider knows the userinfo endpoint, when the issuer has one.
 	provider *oidc.Provider
+	// strict is what the strict mode needs to know; zero without it.
+	strict strictMetadata
 }
 
 func parseBaseURL(name, raw string) (*url.URL, error) {
@@ -129,6 +135,9 @@ func New(opts Options) (*Auth, error) {
 	if opts.ClientID == "" {
 		return nil, errors.New("auth: the OIDC client ID is required")
 	}
+	if (opts.ClientSecret == "") == (opts.ClientKey == nil) {
+		return nil, errors.New("auth: exactly one of the OIDC client secret and the client key is required")
+	}
 	if len(opts.Key) < minKeyLen {
 		return nil, fmt.Errorf("auth: the session key has %d bytes, need at least %d", len(opts.Key), minKeyLen)
 	}
@@ -139,6 +148,7 @@ func New(opts Options) (*Auth, error) {
 		issuer:    opts.Issuer,
 		clientID:  opts.ClientID,
 		secret:    opts.ClientSecret,
+		key:       opts.ClientKey,
 		signer:    signer{key: append([]byte(nil), opts.Key...)},
 		clock:     opts.Clock,
 		log:       opts.Logger,
@@ -169,7 +179,8 @@ func New(opts Options) (*Auth, error) {
 }
 
 // Discover fetches the issuer's OpenID Connect configuration now. Success
-// is cached for the life of the process.
+// is cached for the life of the process. With a client key, the error wraps
+// ErrUnsupportedProvider when the provider answered but cannot work with it.
 func (a *Auth) Discover(ctx context.Context) error {
 	_, err := a.discover(ctx, true)
 	return err
@@ -188,10 +199,17 @@ func (a *Auth) discover(ctx context.Context, force bool) (*oidcProvider, error) 
 	if !force && a.lastDiscover != nil && now.Sub(a.lastFailure) < discoveryRetry && !now.Before(a.lastFailure) {
 		return nil, a.lastDiscover
 	}
-	// Not on the caller's context: a client that asks to sign in and hangs
-	// up must not make discovery fail for everyone behind it. The HTTP
-	// client's own timeout bounds the call.
-	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), a.client), a.issuer)
+	if !force {
+		// Not on the caller's context: a client that asks to sign in and
+		// hangs up must not make discovery fail for everyone behind it.
+		// The HTTP client's own timeout bounds the call.
+		ctx = context.WithoutCancel(ctx)
+	}
+	p, err := oidc.NewProvider(oidc.ClientContext(ctx, a.client), a.issuer)
+	var strict strictMetadata
+	if err == nil && a.key != nil {
+		strict, err = strictMetadataOf(p)
+	}
 	if err != nil {
 		// Stamped after the attempt, so requests that queued behind a slow
 		// provider share this failure instead of each waiting it out.
@@ -200,13 +218,13 @@ func (a *Auth) discover(ctx context.Context, force bool) (*oidcProvider, error) 
 	}
 	a.lastDiscover = nil
 	endpoint := p.Endpoint()
-	if a.secret == "" {
-		// A public client identifies itself in the form. Left to detect
-		// the style, oauth2 would first try HTTP Basic with an empty
-		// password and repeat every refused exchange.
+	if a.key != nil {
+		// The assertion is the proof. Left to detect the style, oauth2
+		// would first try HTTP Basic with an empty password.
 		endpoint.AuthStyle = oauth2.AuthStyleInParams
 	}
 	a.provider = &oidcProvider{
+		strict:   strict,
 		provider: p,
 		oauth: oauth2.Config{
 			ClientID:     a.clientID,
@@ -227,12 +245,16 @@ func (a *Auth) discover(ctx context.Context, force bool) (*oidcProvider, error) 
 type Discovery struct {
 	AuthorizationEndpoint string
 	TokenEndpoint         string
+	// PushEndpoint takes pushed authorization requests; empty without a
+	// client key, which alone uses it.
+	PushEndpoint string
 }
 
 // DiscoverIssuer fetches and validates the OpenID Connect configuration of
-// an issuer, without needing an Auth: what `ghmirror check` runs. client is
-// the HTTP client to use; one with a timeout when nil.
-func DiscoverIssuer(ctx context.Context, issuer string, client *http.Client) (Discovery, error) {
+// an issuer, without needing an Auth: what `ghmirror check` runs. With strict
+// it also has to offer what a client key needs. client is the HTTP client to
+// use; one with a timeout when nil.
+func DiscoverIssuer(ctx context.Context, issuer string, strict bool, client *http.Client) (Discovery, error) {
 	if _, err := parseBaseURL("the OIDC issuer", issuer); err != nil {
 		return Discovery{}, err
 	}
@@ -247,7 +269,15 @@ func DiscoverIssuer(ctx context.Context, issuer string, client *http.Client) (Di
 	if endpoint.AuthURL == "" || endpoint.TokenURL == "" {
 		return Discovery{}, fmt.Errorf("auth: OIDC discovery at %s: the configuration names no authorization or token endpoint", issuer)
 	}
-	return Discovery{AuthorizationEndpoint: endpoint.AuthURL, TokenEndpoint: endpoint.TokenURL}, nil
+	found := Discovery{AuthorizationEndpoint: endpoint.AuthURL, TokenEndpoint: endpoint.TokenURL}
+	if strict {
+		m, err := strictMetadataOf(p)
+		if err != nil {
+			return Discovery{}, fmt.Errorf("auth: OIDC discovery at %s: %w", issuer, err)
+		}
+		found.PushEndpoint = m.PushEndpoint
+	}
+	return found, nil
 }
 
 // Identity is who a request was authenticated as.

@@ -16,6 +16,7 @@ var required = []string{
 	"GHM_PUBLIC_URL=https://mirror.example.com/",
 	"GHM_OIDC_ISSUER=https://id.example.com/realms/x",
 	"GHM_OIDC_CLIENT_ID=ghmirror",
+	"GHM_OIDC_CLIENT_SECRET_FILE=/secrets/oidc",
 }
 
 func noFile(string) ([]byte, error) { return nil, fs.ErrNotExist }
@@ -44,6 +45,9 @@ func TestLoadDefaults(t *testing.T) {
 		PublicURL:    "https://mirror.example.com",
 		OIDCIssuer:   "https://id.example.com/realms/x",
 		OIDCClientID: "ghmirror",
+
+		OIDCClientSecretFile: "/secrets/oidc",
+
 		DataDir:      "/data",
 		Include:      []string{"*/*"},
 		PollInterval: 2 * time.Minute,
@@ -66,7 +70,8 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadEveryKeyFromEnvironment(t *testing.T) {
 	c, err := LoadFrom(with(
-		"GHM_OIDC_CLIENT_SECRET_FILE=/secrets/oidc",
+		"GHM_OIDC_CLIENT_SECRET_FILE=",
+		"GHM_OIDC_CLIENT_KEY_FILE=/secrets/oidc-key.pem",
 		"GHM_DATA_DIR=/srv/ghm/",
 		"GHM_INCLUDE=Acme/*, other/Tool-?",
 		"GHM_EXCLUDE=acme/secret-*",
@@ -87,7 +92,8 @@ func TestLoadEveryKeyFromEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks := map[string]bool{
-		"secret file":  c.OIDCClientSecretFile == "/secrets/oidc",
+		"secret file":  c.OIDCClientSecretFile == "",
+		"key file":     c.OIDCClientKeyFile == "/secrets/oidc-key.pem",
 		"data dir":     c.DataDir == "/srv/ghm",
 		"include":      reflect.DeepEqual(c.Include, []string{"acme/*", "other/tool-?"}),
 		"exclude":      reflect.DeepEqual(c.Exclude, []string{"acme/secret-*"}),
@@ -127,6 +133,7 @@ retention: 30d
 min_free: 2.5%
 poll_interval: 1d12h
 oidc_client_secret_file:
+oidc_client_key_file: /from/file-key.pem
 `
 	env := []string{"GHM_CONFIG=/etc/ghmirror.yaml", "GHM_WORKERS=2", "GHM_OIDC_CLIENT_ID=from-env"}
 	c, err := LoadFrom(env, fileWith(yaml))
@@ -144,7 +151,7 @@ oidc_client_secret_file:
 		t.Errorf("globs = %v / %v", c.Include, c.Exclude)
 	}
 	if !c.SkipForks || c.SkipArchived || c.Retention != 30*24*time.Hour ||
-		c.MinFree != (MinFree{Percent: 2.5}) || c.PollInterval != 36*time.Hour || c.OIDCClientSecretFile != "" {
+		c.MinFree != (MinFree{Percent: 2.5}) || c.PollInterval != 36*time.Hour || c.OIDCClientSecretFile != "" || c.OIDCClientKeyFile != "/from/file-key.pem" {
 		t.Errorf("values = %+v", c)
 	}
 
@@ -164,7 +171,10 @@ func TestLoadErrorsNameTheVariable(t *testing.T) {
 		want []string
 	}{
 		{"nothing set", nil, "", []string{"GHM_APP_ID is required", "GHM_APP_KEY_FILE is required",
-			"GHM_PUBLIC_URL is required", "GHM_OIDC_ISSUER is required", "GHM_OIDC_CLIENT_ID is required"}},
+			"GHM_PUBLIC_URL is required", "GHM_OIDC_ISSUER is required", "GHM_OIDC_CLIENT_ID is required",
+			"exactly one of GHM_OIDC_CLIENT_SECRET_FILE and GHM_OIDC_CLIENT_KEY_FILE"}},
+		{"neither secret nor key", with("GHM_OIDC_CLIENT_SECRET_FILE="), "", []string{"exactly one of GHM_OIDC_CLIENT_SECRET_FILE and GHM_OIDC_CLIENT_KEY_FILE"}},
+		{"secret and key", with("GHM_OIDC_CLIENT_KEY_FILE=/k"), "", []string{"exactly one of GHM_OIDC_CLIENT_SECRET_FILE and GHM_OIDC_CLIENT_KEY_FILE"}},
 		{"unknown env", with("GHM_WORKRES=9", "GHM_ZZZ="), "", []string{"unknown environment variable(s): GHM_WORKRES, GHM_ZZZ"}},
 		{"unknown yaml key", with("GHM_CONFIG=/etc/ghmirror.yaml"), "threads: 3\nconfig: x\n", []string{"unknown setting(s): config, threads"}},
 		{"missing file", with("GHM_CONFIG=/nope.yaml"), "", []string{"GHM_CONFIG", "not exist"}},

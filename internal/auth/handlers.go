@@ -80,6 +80,23 @@ func (a *Auth) serveLogin(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
+	var target string
+	if a.key == nil {
+		target = provider.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
+	} else {
+		release, ok := a.exchangeSlot(r)
+		if !ok {
+			return
+		}
+		target, err = a.push(r.Context(), provider, state, nonce, verifier)
+		release()
+		if err != nil {
+			a.log.ErrorContext(r.Context(), "the identity provider did not take the sign-in request", "err", err)
+			a.pages.message(w, r, http.StatusBadGateway, "Sign-in unavailable",
+				"The identity provider did not accept the sign-in request. Try again shortly.")
+			return
+		}
+	}
 	cookie, err := a.signer.seal(purposeLoginState, loginState{
 		State: state, Nonce: nonce, Verifier: verifier, ReturnTo: returnTo,
 		Expires: a.clock.Now().Add(loginStateTTL).Unix(),
@@ -89,8 +106,21 @@ func (a *Auth) serveLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setCookie(w, loginCookie, cookie, loginStateTTL)
-	target := provider.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
 	http.Redirect(w, r, target, http.StatusFound)
+}
+
+// exchangeSlot waits for one of the few requests to the identity provider
+// that run at once: that is what keeps this service from being used to
+// hammer it. Nothing an anonymous client can do counts against other
+// people's sign-ins; a burst only queues. ok is false when the browser went
+// away while waiting.
+func (a *Auth) exchangeSlot(r *http.Request) (release func(), ok bool) {
+	select {
+	case a.exchangeSlots <- struct{}{}:
+		return func() { <-a.exchangeSlots }, true
+	case <-r.Context().Done():
+		return nil, false
+	}
 }
 
 func (a *Auth) internalError(w http.ResponseWriter, r *http.Request, err error) {
@@ -132,6 +162,11 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 		a.callbackFailed(w, r, http.StatusBadRequest, "state mismatch")
 		return
 	}
+	if a.key != nil && !equal(q.Get("iss"), a.issuer) {
+		// RFC 9207: the answer may be another provider's.
+		a.callbackFailed(w, r, http.StatusBadRequest, "the answer names no issuer, or another one")
+		return
+	}
 	if code := q.Get("error"); code != "" {
 		if !idpErrorCode.MatchString(code) {
 			code = "unrecognised"
@@ -151,17 +186,23 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 			"The identity provider cannot be reached right now. Try again shortly.")
 		return
 	}
-	// At most a few exchanges run at once: that is what keeps this service
-	// from being used to hammer the provider. Nothing an anonymous client
-	// can do counts against other people's sign-ins; a burst only queues.
-	select {
-	case a.exchangeSlots <- struct{}{}:
-		defer func() { <-a.exchangeSlots }()
-	case <-r.Context().Done():
-		return // the browser went away while waiting
+	release, ok := a.exchangeSlot(r)
+	if !ok {
+		return
 	}
+	defer release()
 	ctx := oidc.ClientContext(r.Context(), a.client)
-	token, err := provider.oauth.Exchange(ctx, code, oauth2.VerifierOption(login.Verifier))
+	tokenCtx := ctx // what the access token is used with
+	var token *oauth2.Token
+	if a.key == nil {
+		token, err = provider.oauth.Exchange(ctx, code, oauth2.VerifierOption(login.Verifier))
+	} else {
+		tokenCtx, token, err = a.redeemStrict(ctx, provider, code, login.Verifier)
+	}
+	if errors.Is(err, errNotBound) {
+		a.callbackFailed(w, r, http.StatusUnauthorized, "the access token is not bound to the DPoP key")
+		return
+	}
 	if err != nil {
 		status := http.StatusBadGateway
 		var refused *oauth2.RetrieveError
@@ -196,7 +237,7 @@ func (a *Auth) serveCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	s := session{
 		Subject: idToken.Subject,
-		Name:    a.nameOf(ctx, provider, token, idToken.Subject, claims),
+		Name:    a.nameOf(tokenCtx, provider, token, idToken.Subject, claims),
 		Expires: a.clock.Now().Add(sessionTTL).Unix(),
 	}
 	value, err := a.signer.seal(purposeSession, s)

@@ -259,7 +259,7 @@ func TestExchangeSlotsBoundTheProvider(t *testing.T) {
 }
 
 func TestNewRefusesIncompleteOptions(t *testing.T) {
-	good := Options{PublicURL: testPublicURL + "/", Issuer: "https://idp.example", ClientID: "c", Key: testKey()}
+	good := Options{PublicURL: testPublicURL + "/", Issuer: "https://idp.example", ClientID: "c", ClientSecret: "s", Key: testKey()}
 	a, err := New(good)
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +277,8 @@ func TestNewRefusesIncompleteOptions(t *testing.T) {
 		"no issuer":             func(o *Options) { o.Issuer = "" },
 		"bad issuer":            func(o *Options) { o.Issuer = "idp.example" },
 		"no client ID":          func(o *Options) { o.ClientID = "" },
+		"no secret or key":      func(o *Options) { o.ClientSecret = "" },
+		"secret and key":        func(o *Options) { o.ClientKey = &ClientKey{} },
 		"no key":                func(o *Options) { o.Key = nil },
 		"short key":             func(o *Options) { o.Key = make([]byte, minKeyLen-1) },
 	} {
@@ -288,7 +290,7 @@ func TestNewRefusesIncompleteOptions(t *testing.T) {
 	}
 	// The key is copied: the caller's slice changing later changes nothing.
 	key := testKey()
-	a, err = New(Options{PublicURL: testPublicURL, Issuer: "http://127.0.0.1:1", ClientID: "c", Key: key})
+	a, err = New(Options{PublicURL: testPublicURL, Issuer: "http://127.0.0.1:1", ClientID: "c", ClientSecret: "s", Key: key})
 	if err != nil {
 		t.Fatal(err)
 	}

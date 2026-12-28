@@ -25,4 +25,5 @@ unconditionally.
 | StateLoss | Deleting the state DB loses no repository and no history |
 | ApiFailureNoOrphan | A failed or partial listing orphans nothing |
 | AuthRequired | Without a session or clone credential nothing is readable |
+| StrictProvider | With a client key a sign-in works at a provider that refuses a client secret, a request that was not pushed, a wrong `aud`, a reused `jti`, and a missing or wrong DPoP proof |
 | ReadmeOnly | A new user reaches a working mirror using only the README (against the fakes) |

@@ -28,6 +28,7 @@ func serveEnviron(dataDir string, extra ...string) []string {
 		"GHM_PUBLIC_URL=https://mirror.example.com",
 		"GHM_OIDC_ISSUER=https://id.example.com",
 		"GHM_OIDC_CLIENT_ID=ghmirror",
+		"GHM_OIDC_CLIENT_SECRET_FILE=testdata/oidc-client-secret",
 		"GHM_DATA_DIR=" + dataDir,
 		"GHM_OPS_ADDR=127.0.0.1:0",
 		"GHM_HTTP_ADDR=127.0.0.1:0",

@@ -22,7 +22,8 @@ usage error. Errors are one line on stderr, output on stdout, logs JSON on stder
   else may become the writer while this process might still be writing.
 - `check` prints one line per check (`ok`, `FAIL`, or `skip` when a
   prerequisite failed) and exits `1` if any failed, free space below `min_free`
-  included. It takes no lock, opens the state DB read-only and may run next to `serve`.
+  included. With a client key it prints the public half as a JSON Web Key, to
+  register at the provider, and checks that the provider supports strict mode. It takes no lock, opens the state DB read-only and may run next to `serve`.
 - `refs-at` and `export` take `<repo>` as the web interface does, or as
   `~<id>` alone. They need only `GHM_DATA_DIR`, take no lock, may run next to
   `serve`, and never change the state DB or a repository; git's `HOME` and
