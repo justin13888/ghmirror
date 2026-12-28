@@ -179,6 +179,60 @@ func TestAssetRedirectLoop(t *testing.T) {
 	}
 }
 
+// What the storage host refuses is the asset's own error: it pauses nothing
+// and does not cost the token.
+func TestStorageHostRefuses(t *testing.T) {
+	e := archiveEnv(t)
+	status := 0
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.WriteHeader(status)
+	}))
+	defer storage.Close()
+	for _, status = range []int{401, 403, 404, 429, 503} {
+		e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.AssetContent, Status: 302, Header: map[string]string{"Location": storage.URL}})
+		_, err := e.c.Asset(context.Background(), ref, 51)
+		var limited *RateLimitError
+		if err == nil || errors.As(err, &limited) || errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "storage host") {
+			t.Errorf("HTTP %d: %v", status, err)
+		}
+		if until := e.c.PausedUntil(); !until.IsZero() {
+			t.Fatalf("HTTP %d: everything pauses until %v", status, until)
+		}
+	}
+	if _, err := e.c.Releases(context.Background(), ref); err != nil {
+		t.Errorf("the API afterwards: %v", err)
+	}
+	if n := len(e.gh.Tokens()); n != 1 {
+		t.Errorf("%d tokens were issued", n)
+	}
+}
+
+// A run of downloads notices by itself that little of the quota is left.
+func TestAssetsNoteTheQuota(t *testing.T) {
+	e := archiveEnv(t)
+	e.gh.SetRelease(10, fakegithub.Release{ID: 5, Tag: "v1", PublishedAt: t0, Assets: []fakegithub.Asset{{ID: 51, Name: "a", Content: []byte("a")}}})
+	ctx := context.Background()
+	if _, err := e.c.Releases(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	e.gh.SetQuota(10, 5000, t0.Add(time.Hour))
+	body, err := e.c.Asset(ctx, ref, 51)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = body.Close()
+	var limited *RateLimitError
+	if _, err := e.c.Asset(ctx, ref, 51); !errors.As(err, &limited) || !limited.Until.Equal(t0.Add(time.Hour)) {
+		t.Errorf("the next one: %v", err)
+	}
+	if n := e.gh.Count(fakegithub.AssetContent); n != 1 {
+		t.Errorf("%d assets were asked for", n)
+	}
+}
+
 // What can wait waits while little of an installation's quota is left; its
 // listing of repositories does not.
 func TestQuotaReserve(t *testing.T) {

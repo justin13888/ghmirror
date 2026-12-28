@@ -41,15 +41,15 @@ func (c *Client) Asset(ctx context.Context, r RepoRef, id int64) (io.ReadCloser,
 	ctx, cancel := context.WithCancelCause(ctx)
 	body := &assetBody{ctx: ctx, cancel: cancel}
 	body.timer = time.AfterFunc(assetStall, func() { cancel(errAssetStalled) })
-	resp, err := c.openAsset(ctx, c.api+target, tok)
-	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+	resp, stored, err := c.openAsset(ctx, c.api+target, tok, scope)
+	if err == nil && !stored && resp.StatusCode == http.StatusUnauthorized {
 		_ = resp.Body.Close()
 		if tok, err = c.RefreshToken(ctx, r.Installation, tok); err == nil {
-			resp, err = c.openAsset(ctx, c.api+target, tok)
+			resp, stored, err = c.openAsset(ctx, c.api+target, tok, scope)
 		}
 	}
 	if err == nil {
-		if err = c.assetStatus(resp, scope); err != nil {
+		if err = c.assetStatus(resp, stored, scope); err != nil {
 			_ = resp.Body.Close()
 		}
 	}
@@ -63,17 +63,19 @@ func (c *Client) Asset(ctx context.Context, r RepoRef, id int64) (io.ReadCloser,
 }
 
 // openAsset asks the API and goes where it points to, without the token.
-func (c *Client) openAsset(ctx context.Context, target, tok string) (*http.Response, error) {
+// stored tells the answer of the storage host from one of the API, which alone
+// says something about the token and the quota.
+func (c *Client) openAsset(ctx context.Context, target, tok, scope string) (resp *http.Response, stored bool, err error) {
 	client := &http.Client{Transport: c.http.Transport, CheckRedirect: keepRedirect}
 	from, err := url.Parse(target)
 	if err != nil {
-		return nil, fmt.Errorf("github: %s: the URL does not parse", epAsset)
+		return nil, false, fmt.Errorf("github: %s: the URL does not parse", epAsset)
 	}
 	at := from
 	for range maxAssetRedirects + 1 {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, at.String(), nil)
 		if err != nil {
-			return nil, fmt.Errorf("github: %s: refused redirect", epAsset)
+			return nil, false, fmt.Errorf("github: %s: refused redirect", epAsset)
 		}
 		req.Header.Set("Accept", "application/octet-stream")
 		req.Header.Set("Accept-Encoding", "identity")
@@ -88,6 +90,7 @@ func (c *Client) openAsset(ctx context.Context, target, tok string) (*http.Respo
 			label := "error"
 			if err == nil {
 				label = strconv.Itoa(resp.StatusCode)
+				c.noteQuota(scope, resp.Header)
 			}
 			c.metrics.GitHubRequests.WithLabelValues(epAsset, label).Inc()
 			c.metrics.GitHubRequestDuration.WithLabelValues(epAsset).Observe(time.Since(start).Seconds())
@@ -97,26 +100,31 @@ func (c *Client) openAsset(ctx context.Context, target, tok string) (*http.Respo
 			if errors.As(err, &u) {
 				err = u.Err
 			}
-			return nil, fmt.Errorf("github: %s: %w", epAsset, err)
+			return nil, false, fmt.Errorf("github: %s: %w", epAsset, err)
 		}
 		if resp.StatusCode < 300 || resp.StatusCode > 399 {
-			return resp, nil
+			return resp, at != from, nil
 		}
 		next, err := resp.Location()
 		_ = resp.Body.Close()
 		if err != nil || next.Host == "" || (next.Scheme != "https" && (next.Scheme != "http" || from.Scheme != "http")) {
-			return nil, fmt.Errorf("github: %s: refused redirect", epAsset)
+			return nil, false, fmt.Errorf("github: %s: refused redirect", epAsset)
 		}
 		at = next
 	}
-	return nil, fmt.Errorf("github: %s: too many redirects", epAsset)
+	return nil, false, fmt.Errorf("github: %s: too many redirects", epAsset)
 }
 
-// assetStatus turns anything but the content into an error.
-func (c *Client) assetStatus(resp *http.Response, scope string) error {
-	switch resp.StatusCode {
-	case http.StatusOK:
+// assetStatus turns anything but the content into an error. A refusal of the
+// storage host concerns this asset only: it is no rate limit of GitHub's.
+func (c *Client) assetStatus(resp *http.Response, stored bool, scope string) error {
+	if resp.StatusCode == http.StatusOK {
 		return nil
+	}
+	if stored {
+		return fmt.Errorf("github: %s: the storage host answered HTTP %d", epAsset, resp.StatusCode)
+	}
+	switch resp.StatusCode {
 	case http.StatusNotFound, http.StatusGone:
 		return fmt.Errorf("%w: %s: HTTP %d", ErrGone, epAsset, resp.StatusCode)
 	}

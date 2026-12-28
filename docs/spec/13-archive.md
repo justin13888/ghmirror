@@ -72,7 +72,8 @@ fetched again.
 
 The installation token goes to the API and nowhere else: an asset's download
 redirects to a storage host, which gets a request without it, over `https` if
-the API is. The signed URL is in no log line or error.
+the API is. The signed URL is in no log line or error. A refusal of the storage
+host, whatever its status, is an error of that asset and pauses nothing.
 
 ## Retention
 

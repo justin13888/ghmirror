@@ -105,10 +105,7 @@ func (c *Client) roundTrip(ctx context.Context, in call) (int, reply, error) {
 	if len(body) > maxBody {
 		return resp.StatusCode, reply{}, fmt.Errorf("github: %s: response exceeds %d bytes", in.endpoint, maxBody)
 	}
-	if left, err := strconv.ParseFloat(resp.Header.Get("X-RateLimit-Remaining"), 64); err == nil {
-		c.metrics.GitHubRateLimitRemaining.Set(left)
-	}
-	c.limiter.note(in.scope, resp.Header)
+	c.noteQuota(in.scope, resp.Header)
 	if lim, limited := classify(resp.StatusCode, resp.Header, body); limited {
 		rl := c.limiter.limited(in.endpoint, in.scope, lim, resp.Header, c.clock.Now())
 		c.log.WarnContext(ctx, "github rate limit: pausing", "endpoint", in.endpoint, "status", resp.StatusCode,
@@ -120,6 +117,14 @@ func (c *Client) roundTrip(ctx context.Context, in call) (int, reply, error) {
 	}
 	c.limiter.ok(in.endpoint)
 	return resp.StatusCode, reply{body: body, next: hasNext(resp.Header), nextQuery: nextQuery(resp.Header)}, nil
+}
+
+// noteQuota remembers the quota a response of the API reports.
+func (c *Client) noteQuota(scope string, h http.Header) {
+	if left, err := strconv.ParseFloat(h.Get("X-RateLimit-Remaining"), 64); err == nil {
+		c.metrics.GitHubRateLimitRemaining.Set(left)
+	}
+	c.limiter.note(scope, h)
 }
 
 // hasNext reports whether a Link header names a next page. The end of a
