@@ -268,6 +268,7 @@ func TestAssetSuccessResetsTheBackoff(t *testing.T) {
 		"redirect":             {second: time.Minute},
 		"direct":               {answer: &fakegithub.Fault{Status: 200}, second: time.Minute},
 		"storage host refuses": {answer: &fakegithub.Fault{Status: 302, Header: map[string]string{"Location": refusing.URL}}, fails: true, second: time.Minute},
+		"refused redirect":     {answer: &fakegithub.Fault{Status: 302, Header: map[string]string{"Location": "ftp://storage.example/x"}}, fails: true, second: time.Minute},
 		"API error":            {answer: &fakegithub.Fault{Status: 500}, fails: true, second: 2 * time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
