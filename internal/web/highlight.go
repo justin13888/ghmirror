@@ -5,6 +5,7 @@ import (
 	"context"
 	"html/template"
 	"iter"
+	"runtime"
 	"time"
 
 	"github.com/alecthomas/chroma/v3"
@@ -89,30 +90,35 @@ func (h *Handler) code(ctx context.Context, name string, data []byte) template.H
 // highlighter is the signature of format.
 type highlighter func(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool)
 
-// stoppable is a lexer whose tokens end when stop is closed (nil: never);
-// late then says that some are missing. A lexer cannot be interrupted
-// inside one token, so stop is looked at between them. The library's
-// delegating lexers (PHTML, Svelte and other templates over HTML or YAML)
-// make a whole first pass before their first token, which stop cannot end.
+// stoppable is a lexer that ends the goroutine reading its tokens once stop
+// is closed. It looks at stop after every match, through the library's trace
+// hook, because the delegating lexers (PHTML, Svelte and other templates over
+// HTML or YAML) make a whole first pass before their first token; and at
+// every token, for the few lexers that do not call the hook. The hook has no
+// way to report a stop, so the goroutine exits from inside it: unlike a
+// panic, that needs nothing to recover it and cannot end the process.
 type stoppable struct {
 	chroma.Lexer
 	stop <-chan struct{}
-	late bool
+}
+
+func (s *stoppable) exitIfStopped() {
+	select {
+	case <-s.stop:
+		runtime.Goexit()
+	default:
+	}
 }
 
 func (s *stoppable) Tokenise(text string, options ...chroma.TokeniseOption) (iter.Seq[chroma.Token], error) {
-	tokens, err := s.Lexer.Tokenise(text, options...)
+	hook := chroma.WithTrace(func(chroma.Trace) { s.exitIfStopped() })
+	tokens, err := s.Lexer.Tokenise(text, append(options, hook)...)
 	if err != nil {
 		return nil, err
 	}
 	return func(yield func(chroma.Token) bool) {
 		for token := range tokens {
-			select {
-			case <-s.stop:
-				s.late = true
-				return
-			default:
-			}
+			s.exitIfStopped()
 			if !yield(token) {
 				return
 			}
@@ -121,18 +127,33 @@ func (s *stoppable) Tokenise(text string, options ...chroma.TokeniseOption) (ite
 }
 
 // format tokenises and renders; ok is false when the lexer failed or stop
-// was closed before the last token (nil: never stopped). Runs of one token
-// type are merged above the stop check: a merged token can take thousands
-// of matches, all of them made before anything above it runs. A lexer that
-// fails part-way panics; the formatter turns that into its error.
-func format(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool) {
-	bounded := &stoppable{Lexer: lexer, stop: stop}
-	tokens, err := chroma.Coalesce(bounded).Tokenise(source)
+// was closed before the last token (nil: never stopped). A lexer that can be
+// stopped runs on a goroutine of its own, the one stoppable ends; format
+// returns when that goroutine has, so nothing is left running behind it.
+func format(lexer chroma.Lexer, source string, stop <-chan struct{}) (out template.HTML, ok bool) {
+	if stop == nil {
+		return printTokens(lexer, source)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		out, ok = printTokens(&stoppable{Lexer: lexer, stop: stop}, source)
+	}()
+	<-ended
+	return out, ok
+}
+
+// printTokens is format without the stop. Runs of one token type are merged
+// above the lexer it is given: a merged token can take thousands of matches,
+// all of them made before anything above it runs. A lexer that fails
+// part-way panics; the formatter turns that into its error.
+func printTokens(lexer chroma.Lexer, source string) (template.HTML, bool) {
+	tokens, err := chroma.Coalesce(lexer).Tokenise(source)
 	if err != nil {
 		return "", false
 	}
 	var buf bytes.Buffer
-	if err := codeFormatter.Format(&buf, styles.Fallback, tokens); err != nil || bounded.late {
+	if err := codeFormatter.Format(&buf, styles.Fallback, tokens); err != nil {
 		return "", false
 	}
 	// Safe to mark as HTML: the formatter escapes every token and, with
