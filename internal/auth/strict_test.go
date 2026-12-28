@@ -181,11 +181,22 @@ func TestStrictMetadata(t *testing.T) {
 	if err := e.auth.Discover(t.Context()); err == nil || errors.Is(err, ErrUnsupportedProvider) {
 		t.Errorf("Discover at a provider that is down: %v", err)
 	}
-	// A provider without any of it, and one with all of it.
-	plain := fakeoidc.New(t)
-	if _, err := DiscoverIssuer(t.Context(), plain.URL, true, nil); !errors.Is(err, ErrUnsupportedProvider) ||
-		!strings.Contains(err.Error(), "pushed_authorization_request_endpoint") {
-		t.Errorf("a provider without FAPI 2.0: %v", err)
+	// A provider without any of it, whose error names each thing, and one
+	// with all of it.
+	_, err = DiscoverIssuer(t.Context(), fakeoidc.New(t).URL, true, nil)
+	if !errors.Is(err, ErrUnsupportedProvider) {
+		t.Fatalf("a provider without FAPI 2.0: %v", err)
+	}
+	for _, want := range []string{
+		"pushed_authorization_request_endpoint",
+		"private_key_jwt in token_endpoint_auth_methods_supported",
+		"EdDSA in token_endpoint_auth_signing_alg_values_supported",
+		"EdDSA in dpop_signing_alg_values_supported",
+		"authorization_response_iss_parameter_supported",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not name %q: %v", want, err)
+		}
 	}
 	e.idp.SetFaults(fakeoidc.Faults{})
 	if found, err := DiscoverIssuer(t.Context(), e.idp.URL, true, nil); err != nil || found.PushEndpoint != e.idp.URL+"/par" {
