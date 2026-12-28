@@ -1,29 +1,69 @@
-# vibe-check configuration. Every key is documented by `vibe-check schema`.
-# Side-by-side trial: covers a subset of what `mise run check` and the commits
-# job in .github/workflows/ci.yml check. Among others, the race detector, the
-# coverage floor, e2e, the chart, file length and the PR title are not covered.
+# What the vibe-check job in .github/workflows/ci.yml runs. Every key is
+# documented by `vibe-check schema`.
+#
+# It covers every task `mise run check` depends on: where a builtin check runs
+# the same tool, that check, otherwise the task itself as a [[repo.command]].
+# test/acceptance/ci_parity_test.go fails when a task is in neither.
 version = 1
 
 [go]
 fmt = true
 lint = "golangci-lint"
-test = true
-# Baselined, unlike mise run vuln: only findings the base does not have fail.
+# `mise run cover` below runs the same `go test ./...` with the race detector
+# and the coverage floor.
+test = false
 vuln = true
 
 [repo]
 commits = "conventional"
-# ci.yml runs actionlint only (mise run actions:lint); no zizmor.
+# mise run actions:lint is actionlint only; no zizmor.
 actions = ["actionlint"]
-# mise run shell:lint runs shellcheck only.
+# mise run shell:lint is shellcheck only.
 shell = ["shellcheck"]
-# No TOML formatter in the existing gate.
+# The gate has no TOML formatter.
 toml = "none"
 typos = true
-# Dependency vulnerabilities are left to govulncheck (go.vuln, above).
+# Dependency vulnerabilities are govulncheck's (go.vuln, above).
 deps = "none"
+
+# go.vuln is baselined by default: a vulnerability the base branch already has
+# would pass. Here every called one blocks, as `mise run vuln` does.
+[baseline]
+"go.vuln" = false
+
+[env]
+# CGO_ENABLED: mise.toml sets it, and go.lint and go.vuln must see the same
+# build the tasks do. PR_TITLE: read by the pr-title command below.
+pass = ["CGO_ENABLED", "PR_TITLE"]
 
 # mise run mod:tidy:check: go.mod and go.sum must already be tidy.
 [[repo.freshness]]
 name = "go-mod-tidy"
 command = ["go", "mod", "tidy"]
+
+[[repo.command]]
+name = "file-length"
+command = ["mise", "run", "file-length"]
+
+# One command, so that mise runs e2e after cover: both load the machine, and
+# the e2e tests wait on a real process with deadlines.
+[[repo.command]]
+name = "tests"
+command = ["mise", "run", "cover", ":::", "e2e"]
+
+[[repo.command]]
+name = "chart-lint"
+command = ["mise", "run", "chart:lint"]
+
+[[repo.command]]
+name = "chart-validate"
+command = ["mise", "run", "chart:validate"]
+
+[[repo.command]]
+name = "chart-invariants"
+command = ["mise", "run", "chart:invariants"]
+
+# The title becomes the squash commit; repo.commits only reads the commits.
+[[repo.command]]
+name = "pr-title"
+command = ["mise", "run", "commits:title"]

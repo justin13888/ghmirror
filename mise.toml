@@ -1,6 +1,7 @@
 # Single source of truth for every command the git hooks and CI run.
-# Add a check by adding a task here and calling it from hk.pkl / ci.yml, never
-# by writing a raw command into a hook or a workflow.
+# Add a check by adding a task here, to `check`'s list, and to vibe-check.toml
+# (test/acceptance/ci_parity_test.go fails until all three agree), never by
+# writing a raw command into a hook or a workflow.
 # Tool versions are exact and locked in mise.lock.
 min_version = "2026.10.0"
 
@@ -17,6 +18,7 @@ kubeconform = "0.8.0"
 kubectl = "1.38.0"
 k3d = "5.9.0"
 flux2 = "2.10.2"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 [settings]
 lockfile = true
@@ -108,7 +110,7 @@ run = "scripts/fuzz.sh"
 
 [tasks.vuln]
 description = "Known-vulnerability scan of the module and its dependencies"
-run = "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
+run = "govulncheck ./..."
 
 [tasks."file-length"]
 description = "Fail if any tracked file exceeds 400 lines (pass paths to check only those)"
@@ -140,8 +142,23 @@ else
 fi
 """
 
+[tasks."commits:title"]
+description = "Conventional Commits check of the pull request title in PR_TITLE, which becomes the squash commit (CI only)"
+# The CI job sets PR_TITLE, empty outside a pull request. Unset in CI means the
+# title never reached this task, which must not pass as checked.
+run = """
+if [ -n "${PR_TITLE:-}" ]; then
+  printf '%s\\n' "$PR_TITLE" | convco check --from-stdin --strip
+elif [ -n "${CI:-}" ] && [ -z "${PR_TITLE+set}" ]; then
+  echo "commits:title: PR_TITLE is not set" >&2
+  exit 1
+else
+  echo "commits:title: no pull request title to check"
+fi
+"""
+
 [tasks.check]
-description = "The full local gate; CI runs exactly this"
+description = "The full local gate; the vibe-check job in CI covers every task in it"
 depends = [
   "fmt:check",
   "lint",

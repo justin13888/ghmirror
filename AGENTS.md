@@ -15,22 +15,28 @@ when behaviour changes.
 - `charts/ghmirror`: the Helm chart. `test/e2e`: binary and cluster end-to-end.
 - `mise.toml`: every command hooks and CI run. Add a check there, never as a
   raw command in `hk.pkl` or a workflow.
+- `vibe-check.toml`: how CI runs those checks. Every task `check` depends on
+  must be covered there; `test/acceptance/ci_parity_test.go` enforces it.
 
 ## Quality
 
 ```bash
-mise run check   # the whole gate; CI runs exactly this
+mise run check   # the whole gate; CI covers all of it through vibe-check
 mise run test    # unit and package tests only, race detector on
 mise run e2e     # the real binary against the fakes (build tag `e2e`; part of check)
 mise run fuzz    # every fuzz target briefly
 ```
 
+The `vibe-check` job in CI also checks the commit messages and the pull request
+title, and a known vulnerability in called code fails it even when the default
+branch already has it.
+
 CI also runs `mise run e2e:dex` (OIDC against a real Dex), `mise run e2e:k8s`
 (image, chart and Flux on k3d) and a release dry run (both image platforms,
 chart package). `e2e:k8s` needs docker, or rootless podman with its
 docker-compatible socket and the `cpuset` cgroup controller delegated to your
-user. Chart changes are covered by `chart:lint`, `chart:validate`
-and `chart:invariants`, all part of `check`.
+user. Chart changes are covered by `chart:lint`, `chart:validate` and
+`chart:invariants`, all part of `check`.
 
 - No file over 400 lines (`mise run file-length`). Split by responsibility;
   there is no exemption list for source files.

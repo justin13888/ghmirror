@@ -277,7 +277,8 @@ metric and alert, and what to do about each.
 ## Development
 
 Install [mise](https://mise.jdx.dev), then `mise install` (pinned tools and
-git hooks) and `mise run check` (the whole gate CI runs). `AGENTS.md` has the
+git hooks) and `mise run check` (the whole gate, which CI runs through
+[vibe-check](https://github.com/getkono/vibe-check)). `AGENTS.md` has the
 conventions and `docs/spec.md` the design.
 
 ## License
