@@ -269,10 +269,17 @@ func TestStorageStates(t *testing.T) {
 		}
 	}
 
+	e.must(e.State.RecordUsage(ctx, 1, state.RepoUsage{MeasuredAt: e.Clock.Now(), Snapshots: 900},
+		[]state.SnapshotUsage{{TakenAt: e.Clock.Now(), Git: 10}}))
+	wantPage(t, "more snapshots than measured", e.get("/Acme/Widget/-/storage"), http.StatusOK, "Only the newest 1 of 900 snapshots are measured one by one.")
+
 	e.must(e.State.RecordUsage(ctx, 1, state.RepoUsage{MeasuredAt: e.Clock.Now(), Snapshots: 900, Unattributed: true},
 		[]state.SnapshotUsage{{TakenAt: e.Clock.Now()}}))
 	w = e.get("/Acme/Widget/-/storage")
-	wantPage(t, "unattributed", w, http.StatusOK, "Too much history separates the snapshots", "not attributed", "Only the newest 1 of 900")
+	wantPage(t, "unattributed", w, http.StatusOK, "Too much history separates the snapshots", "not attributed", "Only the newest 1 of 900 snapshots are listed.")
+	if strings.Contains(w.Body.String(), "measured one by one") {
+		t.Error("the page says snapshots without figures are measured")
+	}
 	if got := chartsOf(t, "unattributed", w.Body.String()); got["columns"] != 0 {
 		t.Error("a chart of figures there are not")
 	}
