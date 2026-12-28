@@ -35,7 +35,8 @@ func treemap(class, label string, nodes []treeNode, width, height int) template.
 	for i, n := range nodes {
 		b := boxes[i]
 		if len(n.Children) == 0 || b.h < 2*treemapHeader || b.w < 40 {
-			w.cell(n, b, area, "org")
+			// Filled like data: "org" is the look of a header.
+			w.cell(n, b, area, "whole")
 			continue
 		}
 		w.cell(n, box{b.x, b.y, b.w, treemapHeader}, area, "org")

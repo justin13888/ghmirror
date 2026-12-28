@@ -32,9 +32,9 @@ type storageRepoView struct {
 	LFS      bool
 	// Split is the bar of what the repository holds; Parts the same as a
 	// table.
-	Split  template.HTML
-	Legend []legendItem
-	Trend  trendView
+	Split template.HTML
+	Parts []legendItem
+	Trend trendView
 	// Own and Referenced are the charts of the snapshots on this page.
 	Own        template.HTML
 	Referenced template.HTML
@@ -99,10 +99,10 @@ func (h *Handler) describeUsage(v *storageRepoView, u state.RepoUsage, history [
 	}
 	v.Split = barChart(describe(parts), parts, max(u.Total(), 1), 0, 28)
 	for _, p := range parts {
-		v.Legend = append(v.Legend, legendItem{Class: p.Class, Name: p.Name, Size: humanSize(p.Bytes)})
+		v.Parts = append(v.Parts, legendItem{Class: p.Class, Name: p.Name, Size: humanSize(p.Bytes)})
 	}
 	if u.LFSShared > 0 {
-		v.Legend = append(v.Legend, legendItem{
+		v.Parts = append(v.Parts, legendItem{
 			Name: "Shared Git LFS", Size: humanSize(u.LFSShared), Note: "part of the above that other repositories reference too; it is stored once",
 		})
 	}

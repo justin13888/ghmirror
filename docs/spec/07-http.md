@@ -163,7 +163,11 @@ why.
 The storage pages show what the state DB holds (section 6) and measure
 nothing, so a read-only process shows the same. Their charts are SVG drawn into
 the page, styled by the stylesheet alone; each has a name, and a table with the
-same figures. Sizes are of what is on disk. A repository shows the LFS
+same figures: a column for each part of a bar in a row, a table of its own for
+the bars of a volume, the LFS budget and a repository. Only the small trend in a
+repository's row has none beside it: the row says what it comes to, and the
+days are in the table on the repository's page. On a narrow screen a row becomes
+a block with every figure labelled. Sizes are of what is on disk. A repository shows the LFS
 objects it references and which part of them others reference too; a total
 counts each stored object once, so organisations can add up to more than the
 whole. What has not been measured is said to be so and not shown as zero.

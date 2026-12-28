@@ -56,7 +56,7 @@ func (e *usageEnv) stored(id int64, digit string, size int64) state.LFSObject {
 
 func (e *usageEnv) sum() {
 	e.t.Helper()
-	_, err := e.State.SummariseUsage(context.Background(), e.Clock.Now())
+	_, err := e.State.SummariseUsage(context.Background(), e.Clock.Now(), true)
 	e.must(err)
 }
 
@@ -88,10 +88,22 @@ func chartsOf(t *testing.T, target, body string) map[string]int {
 	if kinds["columns"] > 0 && !strings.Contains(body, `aria-label="What each snapshot holds"`) {
 		t.Errorf("%s: the snapshot charts have no table", target)
 	}
+	if n := strings.Count(body, `aria-label="Figures of the chart above"`); n != strings.Count(body, `height="28"`) {
+		t.Errorf("%s: %d tables for the wide bars", target, n)
+	}
 	if kinds["treemap"] > 0 && !strings.Contains(body, `aria-label="Sizes in the chart"`) {
 		t.Errorf("%s: the treemap has no table", target)
 	}
 	return kinds
+}
+
+// cells is a run of figures in a table row, by the name of their column.
+func cells(pairs ...string) string {
+	var b strings.Builder
+	for i := 0; i < len(pairs); i += 2 {
+		fmt.Fprintf(&b, `<td class="num" data-label="%s">%s</td>`, pairs[i], pairs[i+1])
+	}
+	return b.String()
 }
 
 // The pages show the figures of the state DB, by organisation, repository and
@@ -136,6 +148,9 @@ func TestAcceptance_StoragePages(t *testing.T) {
 		"1 mirrored repository has not been measured", // other/waiting
 		"7.0 GiB used, 3.0 GiB free of 10.0 GiB.", "with less than 1.0 GiB free, fetching pauses: that is 2.0 GiB from now",
 		"107.0 MiB of 200.0 MiB used (54%)", "+425.0 MiB in a day",
+		"Free</td><td class=\"num\">3.0 GiB", "Minimum to keep free, from the line on</td><td class=\"num\">1.0 GiB", "Left</td><td class=\"num\">93.0 MiB",
+		// Every part of the bar in the row has its column.
+		cells("Live git", "22.0 MiB", "Retained git", "5.0 MiB", "Git LFS", "107.0 MiB", "Overhead", "1.0 MiB", "Repositories", "2"),
 		`href="/-/storage/acme"`, `href="/Acme/Widget/-/storage"`)
 	if got := chartsOf(t, target, w.Body.String()); got["treemap"] != 2 || got["trend"] != 1 || got["bar"] < 4 || got["spark"] != 1 {
 		t.Errorf("%s: charts %v", target, got)
@@ -144,6 +159,7 @@ func TestAcceptance_StoragePages(t *testing.T) {
 	target = storage[1]
 	w = e.get(target)
 	wantPage(t, target, w, http.StatusOK, "<h1>Acme</h1>", "135.0 MiB", "133.0 MiB", "12.0 MiB", "100.0 MiB", "Acme/gadget",
+		cells("Live git", "20.0 MiB", "Retained git", "5.0 MiB", "Git LFS", "107.0 MiB", "Shared LFS", "100.0 MiB", "Overhead", "1.0 MiB"),
 		"+123.0 MiB in a day", "one day so far")
 	if body := w.Body.String(); strings.Contains(body, "other/thing") || strings.Index(body, "Acme/Widget") > strings.Index(body, "Acme/gadget") {
 		t.Errorf("%s: not the repositories of the organisation by size", target)
@@ -152,8 +168,12 @@ func TestAcceptance_StoragePages(t *testing.T) {
 
 	target = storage[2]
 	w = e.get(target)
-	wantPage(t, target, w, http.StatusOK, "Retained Git LFS", "Shared Git LFS <strong>100.0 MiB</strong>",
-		`<td class="num">23.0 MiB</td><td class="num">107.0 MiB</td><td class="num">3.0 MiB</td><td class="num">7.0 MiB</td><td class="when">after 2026-04-01, in 89 days</td>`,
+	wantPage(t, target, w, http.StatusOK, "Retained Git LFS", "Shared Git LFS",
+		cells("References, git", "23.0 MiB", "References, LFS", "107.0 MiB", "Alone, git", "3.0 MiB", "Alone, LFS", "7.0 MiB")+
+			`<td class="when" data-label="Expires">after 2026-04-01, in 89 days</td>`,
+		// What the bar draws, as a table.
+		"Live git history</td><td class=\"num\">20.0 MiB", "Retained git history</td><td class=\"num\">5.0 MiB", "Live Git LFS</td><td class=\"num\">100.0 MiB",
+		"Retained Git LFS</td><td class=\"num\">7.0 MiB", "Git overhead</td><td class=\"num\">1.0 MiB",
 		"never: upstream still has all of it", "at the next retention pass", "a part of it has been removed",
 		"Git 3.0 MiB, Git LFS 7.0 MiB held by it alone")
 	if got := chartsOf(t, target, w.Body.String()); got["columns"] != 2 || got["trend"] != 1 || got["bar"] != 1 {
@@ -280,6 +300,16 @@ func TestSquarify(t *testing.T) {
 	}
 	if got := squarify([]treeNode{{}, {}}, area); len(got) != 2 {
 		t.Errorf("nothing to show: %v", got)
+	}
+}
+
+// An organisation too small to show its repositories looks like data, not
+// like the header of one that does.
+func TestTreemapCollapsed(t *testing.T) {
+	child := []treeNode{{Name: "r", Bytes: 1}}
+	got := string(treemap("wide", "x", []treeNode{{Name: "big", Bytes: 1000, Children: []treeNode{{Name: "r", Bytes: 1000}}}, {Name: "tiny", Bytes: 1, Children: child}}, 760, 420))
+	if !strings.Contains(got, `class="cell whole" width="100%" height="100%"><title>tiny:`) || !strings.Contains(got, `class="cell org" width="100%" height="100%"><title>big:`) {
+		t.Errorf("the treemap: %s", got)
 	}
 }
 

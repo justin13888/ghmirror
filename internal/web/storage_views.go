@@ -10,6 +10,8 @@ import (
 	"github.com/justin13888/ghmirror/internal/state"
 )
 
+// legendItem is a part of a chart: in a legend its colour and name, in the
+// table of the chart's figures also its size.
 type legendItem struct{ Class, Name, Size, Note string }
 
 // trendView is a chart over time with the table of the same figures.
@@ -27,23 +29,24 @@ type trendRow struct {
 }
 
 type meterView struct {
-	Title  string
-	Chart  template.HTML
-	Legend []legendItem
-	Notes  []string
-	Alert  string
+	Title string
+	Chart template.HTML
+	Parts []legendItem
+	Notes []string
+	Alert string
 }
 
 type tile struct{ Name, Value, Note string }
 
 // storageRow is an organisation or a repository in a table by size.
 type storageRow struct {
-	Name, URL                 string
-	Status                    state.Status
-	Repos                     int
-	Git, Retained, LFS, Total string
-	Shared                    string
-	Bar, Spark                template.HTML
+	Name, URL string
+	Status    state.Status
+	Repos     int
+	// Live to Other are what Bar shows, Total their sum.
+	Live, Retained, LFS, Other, Total string
+	Shared                            string
+	Bar, Spark                        template.HTML
 	// Change is what the trend comes to.
 	Change string
 }
@@ -67,7 +70,7 @@ func tiles(b state.UsageBytes, lfs bool) []tile {
 func usageRow(b state.UsageBytes, largest int64) storageRow {
 	parts := segmentsOf(b)
 	return storageRow{
-		Git: humanSize(b.Git()), Retained: humanSize(b.GitRetained + b.LFSRetained), LFS: humanSize(b.LFS), Total: humanSize(b.Total()),
+		Live: humanSize(b.GitLive), Retained: humanSize(b.GitRetained), LFS: humanSize(b.LFS), Other: humanSize(b.GitOther), Total: humanSize(b.Total()),
 		Bar: barChart(describe(parts), parts, max(largest, 1), 0, 12),
 	}
 }
@@ -175,8 +178,11 @@ func volumeMeter(v state.StorageVolume, b state.UsageBytes, several bool) meterV
 	parts = append(parts, segment{"s-foreign", "Not measured, or not ghmirror's", rest}, segment{"s-free", "Free", v.Free})
 	for _, p := range parts {
 		if p.Bytes > 0 || p.Class == "s-free" {
-			out.Legend = append(out.Legend, legendItem{Class: p.Class, Name: p.Name, Size: humanSize(p.Bytes)})
+			out.Parts = append(out.Parts, legendItem{Class: p.Class, Name: p.Name, Size: humanSize(p.Bytes)})
 		}
+	}
+	if v.MinFree > 0 {
+		out.Parts = append(out.Parts, legendItem{Name: "Minimum to keep free, from the line on", Size: humanSize(v.MinFree)})
 	}
 	out.Chart = barChart(fmt.Sprintf("%s used of %s: %s", humanSize(used), humanSize(v.Total), describe(parts)), parts, v.Total, v.Total-v.MinFree, 28)
 	out.Notes = []string{fmt.Sprintf("%s used, %s free of %s.", humanSize(used), humanSize(v.Free), humanSize(v.Total))}
@@ -198,7 +204,7 @@ func budgetMeter(used, limit int64) meterView {
 		Notes: []string{fmt.Sprintf("%s of %s used (%.0f%%). Objects that do not fit wait; none is removed for others.", humanSize(used), humanSize(limit), 100*float64(used)/float64(limit))},
 	}
 	for _, p := range parts {
-		v.Legend = append(v.Legend, legendItem{Class: p.Class, Name: p.Name, Size: humanSize(p.Bytes)})
+		v.Parts = append(v.Parts, legendItem{Class: p.Class, Name: p.Name, Size: humanSize(p.Bytes)})
 	}
 	return v
 }

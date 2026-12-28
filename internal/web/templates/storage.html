@@ -7,7 +7,7 @@
 <h2>{{.Title}}</h2>
 {{if .Alert}}<p class="error">{{.Alert}}</p>{{end}}
 {{.Chart}}
-{{template "legend" .Legend}}
+{{template "figures" .Parts}}
 <p class="muted">{{range .Notes}}{{.}} {{end}}</p>
 </section>
 {{end}}
@@ -24,12 +24,12 @@
 {{template "trend" .Trend}}
 <h2>Organisations</h2>
 {{template "storagelegend" .LFS}}
-<div class="scroll" role="region" aria-label="Organisations by size" tabindex="0"><table class="list storage">
-<thead><tr><th>Organisation</th><th class="num">Repositories</th><th class="bars">Split</th><th class="num">Git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Retained</th><th class="num">Total</th></tr></thead>
+<div class="scroll" role="region" aria-label="Organisations by size" tabindex="0"><table class="list storage stack">
+<thead><tr><th>Organisation</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Overhead</th><th class="num">Repositories</th></tr></thead>
 <tbody>{{$lfs := .LFS}}{{range .Orgs}}<tr>
-<td class="name"><a href="{{.URL}}">{{.Name}}</a></td><td class="num">{{.Repos}}</td><td class="bars">{{.Bar}}</td><td class="num">{{.Git}}</td>{{if $lfs}}<td class="num">{{.LFS}}</td>{{end}}<td class="num">{{.Retained}}</td><td class="num">{{.Total}}</td>
+<td class="name"><a href="{{.URL}}">{{.Name}}</a></td><td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td>{{if $lfs}}<td class="num" data-label="Git LFS">{{.LFS}}</td>{{end}}<td class="num" data-label="Overhead">{{.Other}}</td><td class="num" data-label="Repositories">{{.Repos}}</td>
 </tr>
-{{else}}<tr><td class="muted" colspan="7">There are no more.</td></tr>
+{{else}}<tr><td class="muted" colspan="8">There are no more.</td></tr>
 {{end}}</tbody></table></div>
 {{template "sizepager" .Pager}}
 <h2>Largest repositories</h2>

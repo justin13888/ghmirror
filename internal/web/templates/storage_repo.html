@@ -6,7 +6,7 @@
 <section class="card">
 <h2>What it holds</h2>
 {{.Split}}
-{{template "legend" .Legend}}
+{{template "figures" .Parts}}
 <p class="muted">Live is what the branches and tags of upstream reach. Retained is what upstream discarded and only the archive still reaches. Overhead is indexes, the snapshot log and what is not cleaned up yet.</p>
 </section>
 {{template "trend" .Trend}}
@@ -20,12 +20,12 @@
 <figure class="card"><figcaption>Referenced by each snapshot</figcaption>
 {{.Referenced}}
 <ul class="legend"><li><span class="key s-live"></span>Git</li>{{if .LFS}}<li><span class="key s-lfs"></span>Git LFS</li>{{end}}</ul></figure>{{end}}
-{{if .Snapshots}}{{$lfs := .LFS}}<div class="scroll" role="region" aria-label="What each snapshot holds" tabindex="0"><table class="list">
+{{if .Snapshots}}{{$lfs := .LFS}}<div class="scroll" role="region" aria-label="What each snapshot holds" tabindex="0"><table class="list stack">
 <thead><tr><th>Snapshot</th><th class="num">References, git</th>{{if $lfs}}<th class="num">References, LFS</th>{{end}}<th class="num">Alone, git</th>{{if $lfs}}<th class="num">Alone, LFS</th>{{end}}<th>Expires</th></tr></thead>
 <tbody>{{range .Snapshots}}<tr>
 <td class="when"><a href="{{.URL}}">{{.When.Abs}}</a></td>
 {{if .Expired}}<td colspan="{{if $lfs}}5{{else}}3{{end}}"><span class="badge status-expired">expired</span> <span class="muted">a part of it has been removed</span></td>
-{{else if .Git}}<td class="num">{{.Git}}</td>{{if $lfs}}<td class="num">{{.LFS}}</td>{{end}}<td class="num">{{.GitOwn}}</td>{{if $lfs}}<td class="num">{{.LFSOwn}}</td>{{end}}<td class="when">{{.Freed}}</td>
+{{else if .Git}}<td class="num" data-label="References, git">{{.Git}}</td>{{if $lfs}}<td class="num" data-label="References, LFS">{{.LFS}}</td>{{end}}<td class="num" data-label="Alone, git">{{.GitOwn}}</td>{{if $lfs}}<td class="num" data-label="Alone, LFS">{{.LFSOwn}}</td>{{end}}<td class="when" data-label="Expires">{{.Freed}}</td>
 {{else}}<td class="muted" colspan="{{if $lfs}}5{{else}}3{{end}}">not attributed</td>{{end}}
 </tr>
 {{end}}</tbody></table></div>
