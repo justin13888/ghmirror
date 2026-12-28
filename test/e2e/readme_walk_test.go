@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
