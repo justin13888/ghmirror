@@ -141,16 +141,20 @@ func format(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.H
 }
 
 // highlightCSS is the stylesheet for the classes codeFormatter writes, in
-// a light and a dark variant.
+// a light and a dark variant. Neither style has a rule for every class, so
+// each is confined to its own colour scheme: a class one style leaves out
+// inherits the text colour around it, not the other style's rule.
 func highlightCSS() ([]byte, error) {
 	var buf bytes.Buffer
-	if err := codeFormatter.WriteCSS(&buf, styles.Get("github")); err != nil {
-		return nil, err
+	for _, variant := range []struct{ scheme, style string }{
+		{"light", "github"},
+		{"dark", "github-dark"},
+	} {
+		buf.WriteString("@media (prefers-color-scheme: " + variant.scheme + ") {\n")
+		if err := codeFormatter.WriteCSS(&buf, styles.Get(variant.style)); err != nil {
+			return nil, err
+		}
+		buf.WriteString("}\n")
 	}
-	buf.WriteString("@media (prefers-color-scheme: dark) {\n")
-	if err := codeFormatter.WriteCSS(&buf, styles.Get("github-dark")); err != nil {
-		return nil, err
-	}
-	buf.WriteString("}\n")
 	return buf.Bytes(), nil
 }
