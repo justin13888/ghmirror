@@ -156,27 +156,42 @@ func (s *Store) ArchiveItems(ctx context.Context, repoID int64, kind ArchiveKind
 // PutArchiveItem records an item as it is now. A version other than the
 // recorded one is new: it has so many bytes, and supersedes the last one.
 func (s *Store) PutArchiveItem(ctx context.Context, repoID int64, v ArchiveItem, bytes int64) error {
+	return s.PutArchiveVersions(ctx, repoID, []ArchiveItem{v}, []int64{bytes})
+}
+
+// PutArchiveVersions is PutArchiveItem for several versions, the oldest
+// first, with the bytes of each: all of them are recorded, or none.
+func (s *Store) PutArchiveVersions(ctx context.Context, repoID int64, versions []ArchiveItem, bytes []int64) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO archive_items (repo_id, `+itemColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (repo_id, kind, number) DO UPDATE SET title = excluded.title, state = excluded.state,
-				author = excluded.author, created_at = excluded.created_at, updated_at = excluded.updated_at,
-				activity_at = excluded.activity_at, fetched_at = excluded.fetched_at, comments = excluded.comments,
-				review_comments = excluded.review_comments, version = excluded.version, deleted_at = excluded.deleted_at`,
-			repoID, v.Kind, v.Number, v.Title, v.State, v.Author, v.CreatedAt.Unix(), v.UpdatedAt.Unix(), v.ActivityAt.Unix(),
-			v.FetchedAt.Unix(), v.Comments, v.ReviewComments, v.Version, toUnix(v.DeletedAt)); err != nil {
-			return err
+		for i, v := range versions {
+			if err := putArchiveItem(ctx, tx, repoID, v, bytes[i]); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO archive_versions (repo_id, kind, number, version, taken_at, bytes) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT DO NOTHING`, repoID, v.Kind, v.Number, v.Version, v.FetchedAt.Unix(), bytes); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `
-			UPDATE archive_versions SET superseded_at = ? WHERE repo_id = ? AND kind = ? AND number = ? AND version != ? AND superseded_at IS NULL`,
-			v.FetchedAt.Unix(), repoID, v.Kind, v.Number, v.Version)
-		return err
+		return nil
 	})
+}
+
+func putArchiveItem(ctx context.Context, tx *sql.Tx, repoID int64, v ArchiveItem, bytes int64) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO archive_items (repo_id, `+itemColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (repo_id, kind, number) DO UPDATE SET title = excluded.title, state = excluded.state,
+			author = excluded.author, created_at = excluded.created_at, updated_at = excluded.updated_at,
+			activity_at = excluded.activity_at, fetched_at = excluded.fetched_at, comments = excluded.comments,
+			review_comments = excluded.review_comments, version = excluded.version, deleted_at = excluded.deleted_at`,
+		repoID, v.Kind, v.Number, v.Title, v.State, v.Author, v.CreatedAt.Unix(), v.UpdatedAt.Unix(), v.ActivityAt.Unix(),
+		v.FetchedAt.Unix(), v.Comments, v.ReviewComments, v.Version, toUnix(v.DeletedAt)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO archive_versions (repo_id, kind, number, version, taken_at, bytes) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT DO NOTHING`, repoID, v.Kind, v.Number, v.Version, v.FetchedAt.Unix(), bytes); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE archive_versions SET superseded_at = ? WHERE repo_id = ? AND kind = ? AND number = ? AND version != ? AND superseded_at IS NULL`,
+		v.FetchedAt.Unix(), repoID, v.Kind, v.Number, v.Version)
+	return err
 }
 
 // SetArchiveDeleted notes that an item is gone upstream; one that was noted

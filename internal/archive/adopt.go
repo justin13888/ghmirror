@@ -18,7 +18,8 @@ import (
 // was lost. A file is current until the next version of the same item; what
 // upstream has deleted is found again by the next full read. What the index
 // has already is left as it is: a first read that was cut short comes here
-// again.
+// again. All versions of an item are indexed at once, so that one that is
+// known is known whole.
 func (a *Archive) adopt(ctx context.Context, repoID int64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -32,15 +33,20 @@ func (a *Archive) adopt(ctx context.Context, repoID int64) error {
 			return err
 		}
 		for _, number := range numbers {
-			if _, err := a.state.ArchiveItem(ctx, repoID, kind, number); err == nil {
-				continue
-			} else if !errors.Is(err, state.ErrNotFound) {
+			_, err := a.state.ArchiveItem(ctx, repoID, kind, number)
+			known := err == nil
+			if err != nil && !errors.Is(err, state.ErrNotFound) {
 				return err
+			}
+			if known && kind != state.ArchiveRelease {
+				continue // a release still says whose the assets are
 			}
 			versions, err := numbersIn(filepath.Join(dir, num(number)), ".json")
 			if err != nil {
 				return err
 			}
+			var items []state.ArchiveItem
+			var sizes []int64
 			for _, version := range versions {
 				path := a.dir.version(repoID, kind, number, int(version))
 				doc, err := a.dir.Read(repoID, kind, number, int(version))
@@ -54,16 +60,20 @@ func (a *Archive) adopt(ctx context.Context, repoID int64) error {
 				}
 				item := itemOf(doc)
 				item.Version, item.FetchedAt = int(version), doc.FetchedAt
-				if err := a.state.PutArchiveItem(ctx, repoID, item, info.Size()); err != nil {
-					return err
-				}
+				items, sizes = append(items, item), append(sizes, info.Size())
 				if doc.Release != nil {
 					for _, f := range doc.Release.Assets {
 						owner[f.ID], names[f.ID] = number, f.Name
 					}
 				}
-				adopted++
 			}
+			if known {
+				continue
+			}
+			if err := a.state.PutArchiveVersions(ctx, repoID, items, sizes); err != nil {
+				return err
+			}
+			adopted += len(items)
 		}
 	}
 	indexed, err := a.state.ArchiveAssets(ctx, repoID)
