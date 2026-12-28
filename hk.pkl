@@ -1,5 +1,5 @@
-// Git hooks. Every step calls a `mise run <task>` so hooks, CI and a human at a
-// terminal run the same command. Installed by `mise install` (postinstall).
+// Git hooks, built on the tasks and tools of mise.toml. CI covers the same
+// checks through vibe-check.toml. Installed by `mise install` (postinstall).
 amends "package://github.com/jdx/hk/releases/download/v2.19.0/hk@2.19.0#/Config.pkl"
 
 min_hk_version = "2.19.0"
@@ -31,7 +31,7 @@ hooks {
       }
     }
   }
-  // The full gate, identical to CI.
+  // The full local gate. CI covers every task in it through vibe-check.
   ["pre-push"] {
     steps {
       ["check"] {

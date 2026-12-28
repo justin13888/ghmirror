@@ -11,44 +11,30 @@ concurrency:
 env:
   MISE_LOCKED: "1"
 jobs:
-  check:
-    name: Check
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
-          restore-keys: go-${{ runner.os }}-
-      # The Kubernetes and CRD schemas chart:validate downloads.
-      - uses: actions/cache@v6
-        with:
-          path: .cache/kubeconform
-          key: kubeconform-${{ hashFiles('scripts/chart.sh') }}
-      - run: mise run check
-
-  commits:
-    name: Conventional commits
-    if: github.event_name == 'pull_request'
+  # Covers everything `mise run check` does, plus the commit messages and the
+  # pull request title. vibe-check.toml lists the checks.
+  vibe-check:
+    name: vibe-check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
+      # Installs every tool from mise.lock (MISE_LOCKED above). vibe-check would
+      # install its own with the lockfile off, so it is told to use these.
       - uses: jdx/mise-action@v5
-      - name: PR commits
+      # The Kubernetes and CRD schemas chart:validate downloads.
+      - uses: actions/cache@v6
+        with:
+          path: .cache/kubeconform
+          key: kubeconform-${{ hashFiles('scripts/chart.sh') }}
+      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: convco check "$BASE..$HEAD"
-      - name: PR title (becomes the squash commit)
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$TITLE" | convco check --from-stdin --strip
+          # Empty on a push. Checked by `mise run commits:title`.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        with:
+          args: --tools path
 
   e2e-dex:
     name: OIDC interop (Dex)
@@ -105,7 +91,7 @@ jobs:
   ci-ok:
     name: CI
     if: always()
-    needs: [check, commits, e2e-dex, e2e-k8s, release-dry-run]
+    needs: [vibe-check, e2e-dex, e2e-k8s, release-dry-run]
     runs-on: ubuntu-24.04
     steps:
       - name: All jobs succeeded or were skipped
