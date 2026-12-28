@@ -186,8 +186,8 @@ TLS for the host in `publicUrl`, and its listener must allow routes from the
       hostnames: [mirror.example.com]
 ```
 
-The volume's size and StorageClass cannot be changed through the chart after
-the first install: choose them now (see [Storage](#storage-and-retention)).
+The volume can grow later but not shrink, and its StorageClass is fixed after
+the first install: choose that now (see [Storage](#storage-and-retention)).
 A missing or misspelled value fails the release with a message saying which.
 
 ### Compose (podman or docker)
@@ -269,6 +269,7 @@ Under `values` of the HelmRelease. Everything else has a comment in
 | `minFree` | `10%` | Syncing pauses below this much free space (or a size: `5GiB`) |
 | `persistence.size` | `50Gi` | Size of the volume |
 | `persistence.storageClass` | cluster default | StorageClass of the volume |
+| `persistence.existingClaim` | none | Use this claim instead of one the chart makes |
 | `otlp.endpoint` | none | Send traces here (OTLP/HTTP), e.g. `http://otel-collector:4318` |
 
 ```yaml
@@ -289,11 +290,28 @@ With compose the same settings are `GHM_*` variables in `.env`;
   taken from the App for that long.
 - Below `minFree` free space syncing pauses and reading continues; it
   resumes by itself once there is room.
-- Grow the volume by resizing the claim, if your StorageClass allows
-  expansion (leave `persistence.size` as it is):
-  `kubectl -n ghmirror patch pvc data-ghmirror-0 --type merge -p '{"spec":{"resources":{"requests":{"storage":"100Gi"}}}}'`
+- Grow the volume by raising `persistence.size`, if your StorageClass allows
+  expansion. With `persistence.existingClaim`, resize that claim yourself.
 - Back up by snapshotting the volume (claim `data-ghmirror-0`; with compose
-  the volume `ghmirror_data`). Nothing else holds state.
+  the volume `ghmirror_data`). Nothing else holds state. Uninstalling the
+  chart keeps the claim.
+
+### Upgrading from 0.1.0
+
+Chart 0.1.0 let the StatefulSet make the claim, so later charts refuse to
+upgrade it until you hand the claim over, once. The mirror keeps running meanwhile. Set
+`persistence.size` to at least what `kubectl -n ghmirror get pvc` shows, then:
+
+```bash
+kubectl -n ghmirror annotate pvc data-ghmirror-0 helm.sh/resource-policy=keep \
+  meta.helm.sh/release-name=ghmirror meta.helm.sh/release-namespace=ghmirror
+kubectl -n ghmirror label pvc data-ghmirror-0 app.kubernetes.io/managed-by=Helm
+kubectl -n ghmirror delete statefulset ghmirror --cascade=orphan
+flux -n ghmirror reconcile helmrelease ghmirror --force
+```
+
+The last one retries the upgrade, which restarts the pod on the same volume.
+Without Flux, run your `helm upgrade` with `--force-conflicts` instead.
 
 ## Monitoring
 

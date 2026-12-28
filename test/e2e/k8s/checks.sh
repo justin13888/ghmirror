@@ -199,11 +199,14 @@ check_restart_keeps_data() {
 }
 
 check_upgrade_through_flux() {
-  step "a changed value reconciles through Flux without touching the volume"
+  step "a changed value and a larger volume reconcile through Flux on the same claim"
   local claim before
   claim="$(pvc_uid)"
   before="$(k get helmrelease ghmirror -o jsonpath='{.status.history[0].version}')"
-  k patch helmrelease ghmirror --type merge -p '{"spec":{"values":{"logLevel":"debug"}}}'
+  # k3s's local-path volumes are directories nothing resizes, so this proves
+  # that the larger request reaches the claim, not that a filesystem grew.
+  kubectl patch storageclass local-path --type merge -p '{"allowVolumeExpansion":true}'
+  k patch helmrelease ghmirror --type merge -p '{"spec":{"values":{"logLevel":"debug","persistence":{"size":"2Gi"}}}}'
   upgraded() {
     local now
     now="$(k get helmrelease ghmirror -o jsonpath='{.status.history[0].version}')"
@@ -216,6 +219,9 @@ check_upgrade_through_flux() {
   wait_until 120 "the upgraded pod to be Ready" pod_ready
   [ "$(k exec ghmirror-0 -- printenv GHM_LOG_LEVEL)" = debug ] || fail "the upgraded pod does not carry the new value"
   [ "$(pvc_uid)" = "$claim" ] || fail "the upgrade recreated the PersistentVolumeClaim"
+  local size
+  size="$(k get pvc data-ghmirror-0 -o jsonpath='{.spec.resources.requests.storage}')"
+  [ "$size" = 2Gi ] || fail "the claim requests '$size' after persistence.size was raised, want 2Gi"
   k exec ghmirror-0 -- test -e /data/.e2e-marker || fail "the data volume lost its content in the upgrade"
   wait_until 180 "a completed sync cycle after the upgrade" completed_cycle
   expect_metric 'ghmirror_repos{status="ok"}' '==' 2

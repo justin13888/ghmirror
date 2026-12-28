@@ -1,4 +1,5 @@
 {{- include "ghmirror.validate" . }}
+{{- include "ghmirror.validateMigration" . }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -16,9 +17,6 @@ spec:
   podManagementPolicy: OrderedReady
   updateStrategy:
     type: RollingUpdate
-  persistentVolumeClaimRetentionPolicy:
-    whenDeleted: Retain
-    whenScaled: Retain
   selector:
     matchLabels:
       {{- include "ghmirror.selectorLabels" . | nindent 6 }}
@@ -114,7 +112,12 @@ spec:
             - name: oidc-client
               mountPath: /etc/ghmirror/oidc
               readOnly: true
+      # Not a volumeClaimTemplate: those are immutable, so the volume could
+      # never grow through the chart.
       volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "ghmirror.pvcName" . }}
         - name: tmp
           emptyDir: {}
         - name: github-app-key
@@ -152,18 +155,3 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-  # Immutable after the first install: nothing in here may depend on the chart
-  # version or on a label that changes between releases.
-  volumeClaimTemplates:
-    - apiVersion: v1
-      kind: PersistentVolumeClaim
-      metadata:
-        name: data
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        {{- with .Values.persistence.storageClass }}
-        storageClassName: {{ . | quote }}
-        {{- end }}
-        resources:
-          requests:
-            storage: {{ .Values.persistence.size | quote }}

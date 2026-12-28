@@ -110,21 +110,6 @@ func TestPodIsHardened(t *testing.T) {
 	})
 }
 
-// Everything in volumeClaimTemplates is immutable after the first install,
-// so nothing that changes between chart versions may be in it.
-func TestVolumeClaimTemplateIsStable(t *testing.T) {
-	eachScenario(t, func(t *testing.T, objs []object) {
-		list, _ := at(only(t, objs, "StatefulSet"), "spec", "volumeClaimTemplates").([]any)
-		if len(list) != 1 {
-			t.Fatalf("%d volumeClaimTemplates, want 1", len(list))
-		}
-		meta, _ := at(list[0], "metadata").(map[string]any)
-		if len(meta) != 1 || meta["name"] != "data" {
-			t.Errorf("volumeClaimTemplate metadata = %v, want only name: data", meta)
-		}
-	})
-}
-
 func TestMissingRequiredValuesFail(t *testing.T) {
 	required := []string{"publicUrl", "github.appId", "github.privateKey.existingSecret", "oidc.issuer", "oidc.clientId", "oidc.clientSecret.existingSecret"}
 	out, err := helmTemplate()

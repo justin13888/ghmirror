@@ -14,6 +14,13 @@ Register the client's public key there too; this prints it:
 {{- end }}
 To clone, mint a credential at {{ .Values.publicUrl | trimSuffix "/" }}/auth/credential.
 
+The mirrors are on PersistentVolumeClaim {{ include "ghmirror.pvcName" . }}, which uninstalling keeps.
+{{- if .Values.persistence.existingClaim }}
+  You manage it: persistence.size and persistence.storageClass have no effect.
+{{- else }}
+  Raise persistence.size to grow it, if its StorageClass allows expansion.
+{{- end }}
+
 Metrics, health and readiness are on Service {{ include "ghmirror.opsServiceName" . }}:9090
 (/metrics, /healthz, /readyz; unauthenticated, cluster-internal):
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ghmirror.opsServiceName" . }} 9090

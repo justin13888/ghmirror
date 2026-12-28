@@ -24,7 +24,7 @@ kube_versions="${KUBE_VERSIONS:-1.29.0 1.38.0}"
 # A kind in neither list is checked by both passes and fails the second one,
 # so nothing is ever skipped silently; missing schemas are an error.
 crd_kinds="HTTPRoute,ServiceMonitor,PrometheusRule"
-builtin_kinds="StatefulSet,Service,ServiceAccount,Ingress,NetworkPolicy"
+builtin_kinds="StatefulSet,PersistentVolumeClaim,Service,ServiceAccount,Ingress,NetworkPolicy"
 crd_catalog_ref=b2fda0af6c83ddb67f0f3190d0170c5daac622e6
 crd_schemas="https://raw.githubusercontent.com/datreeio/CRDs-catalog/${crd_catalog_ref}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
