@@ -6,7 +6,11 @@
 {{template "trend" .Trend}}
 <h2>Repositories by size</h2>
 {{template "legend" .Legend}}
-{{template "storagerows" .Repos}}
+{{template "storagehead" .LFS}}{{$lfs := .LFS}}{{range .Repos}}<tr>
+{{template "storagegit" .}}{{if $lfs}}{{template "storagelfs" .}}{{end}}{{template "storagerest" .}}
+</tr>
+{{else}}{{template "storagenone" .LFS}}
+{{end}}{{template "storagefoot"}}
 {{template "sizepager" .Pager}}
 {{if .LFS}}<p class="muted">Shared is the part of a repository's Git LFS objects that other repositories reference too. It is stored once, and counts once in the totals of the organisation.</p>{{end}}
 {{else}}<p class="notice">Not measured yet. {{if .Waiting}}Sizes{{else}}Nothing of this owner has been mirrored so far. Sizes{{end}} are measured in the background, after a repository's sync.</p>{{end}}

@@ -115,15 +115,24 @@
 {{end}}</tbody></table></div></details>
 </section>{{end}}
 
-{{define "storagerows"}}<div class="scroll" role="region" aria-label="Repositories by size" tabindex="0"><table class="list storage stack">
-<thead><tr><th>Repository</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th><th class="num">Git LFS</th><th class="num">Shared LFS</th><th class="num">Overhead</th><th class="num">Issues, PRs, releases</th><th>Last 30 days</th></tr></thead>
-<tbody>{{range .}}<tr>
-<td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if ne .Status "ok"}} <span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}</td>
-<td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td><td class="num" data-label="Git LFS">{{.LFS}}</td><td class="num" data-label="Shared LFS">{{if .Shared}}{{.Shared}}{{else}}–{{end}}</td><td class="num" data-label="Overhead">{{.Other}}</td><td class="num" data-label="Issues, PRs, releases">{{.Archive}}</td>
-<td class="trend" data-label="Last 30 days">{{if .Spark}}{{.Spark}} <span>{{.Change}}</span>{{else}}<span class="muted">one day so far</span>{{end}}</td>
-</tr>
-{{else}}<tr><td class="muted" colspan="10">There are no more.</td></tr>
-{{end}}</tbody></table></div>{{end}}
+{{/* A table of repositories by size, for a page to put together around its rows:
+the head, the cells of each row with those of Git LFS only if it is on, and the
+foot. The head and the empty row take whether it is on. */}}
+{{define "storagehead"}}<div class="scroll" role="region" aria-label="Repositories by size" tabindex="0"><table class="list storage stack">
+<thead><tr><th>Repository</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .}}<th class="num">Git LFS</th><th class="num">Shared LFS</th>{{end}}<th class="num">Overhead</th><th class="num">Issues, PRs, releases</th><th>Last 30 days</th></tr></thead>
+<tbody>{{end}}
+
+{{define "storagegit"}}<td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if ne .Status "ok"}} <span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}</td>
+<td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td>{{end}}
+
+{{define "storagelfs"}}<td class="num" data-label="Git LFS">{{.LFS}}</td><td class="num" data-label="Shared LFS">{{if .Shared}}{{.Shared}}{{else}}–{{end}}</td>{{end}}
+
+{{define "storagerest"}}<td class="num" data-label="Overhead">{{.Other}}</td><td class="num" data-label="Issues, PRs, releases">{{.Archive}}</td>
+<td class="trend" data-label="Last 30 days">{{if .Spark}}{{.Spark}} <span>{{.Change}}</span>{{else}}<span class="muted">one day so far</span>{{end}}</td>{{end}}
+
+{{define "storagenone"}}<tr><td class="muted" colspan="{{if .}}10{{else}}8{{end}}">There are no more.</td></tr>{{end}}
+
+{{define "storagefoot"}}</tbody></table></div>{{end}}
 
 {{define "sizepager"}}{{if or .PrevURL .NextURL}}<nav class="pager">
 {{if .PrevURL}}<a href="{{.PrevURL}}" rel="prev">Previous</a>{{end}}
