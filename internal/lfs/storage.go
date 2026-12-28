@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/justin13888/ghmirror/internal/state"
 )
@@ -44,6 +45,10 @@ type Staged interface {
 
 // errContent marks content that is not the object it was said to be.
 var errContent = errors.New("the content does not match the object")
+
+// staging names the files in tmp/ that receive an object. It says whose they
+// are: the directory may have been there before, with a tmp/ of its own.
+const staging = "ghmirror-object-"
 
 // Dir stores objects in a directory: objects/ab/cd/<oid>, received in tmp/
 // next to it and renamed into place.
@@ -89,7 +94,7 @@ func (d *Dir) Stage(ctx context.Context, o state.LFSObject, content io.Reader) (
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp(d.tmp, "object-*")
+	f, err := os.CreateTemp(d.tmp, staging+"*")
 	if err != nil {
 		return nil, fmt.Errorf("lfs: receive object: %w", err)
 	}
@@ -224,14 +229,17 @@ func (d *Dir) Each(ctx context.Context, fn func(state.LFSObject) error) error {
 	return nil
 }
 
-// Clean implements Storage.
+// Clean implements Storage. Whatever Stage did not create is left alone.
 func (d *Dir) Clean(context.Context) error {
 	entries, err := os.ReadDir(d.tmp)
 	if err != nil {
 		return fmt.Errorf("lfs: clean %s: %w", d.tmp, err)
 	}
 	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(d.tmp, e.Name())); err != nil {
+		if !e.Type().IsRegular() || !strings.HasPrefix(e.Name(), staging) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(d.tmp, e.Name())); err != nil {
 			return fmt.Errorf("lfs: clean %s: %w", d.tmp, err)
 		}
 	}

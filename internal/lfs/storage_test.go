@@ -126,11 +126,22 @@ func TestDirClean(t *testing.T) {
 	if n := leftovers(t, root); n != 1 {
 		t.Fatalf("%d files in tmp", n)
 	}
+	// The directory was somebody's before: what they have in its tmp stays.
+	foreign := filepath.Join(root, "tmp", "session")
+	if err := os.MkdirAll(filepath.Join(root, "tmp", staging+"dir"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign, []byte("not ours"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.Clean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := leftovers(t, root); n != 0 {
-		t.Errorf("%d files left in tmp", n)
+	if _, err := os.Stat(foreign); err != nil {
+		t.Errorf("a file that is not ghmirror's: %v", err)
+	}
+	if n := leftovers(t, root); n != 2 {
+		t.Errorf("%d entries in tmp, want the two that are not ghmirror's", n)
 	}
 }
 
