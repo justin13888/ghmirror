@@ -68,6 +68,9 @@ func (r *reader) threads(ctx context.Context) error {
 	if errors.As(err, &api) && api.Status == http.StatusGone {
 		return errOff // github.com lists the pull requests instead; see deleted
 	}
+	if pulls && api != nil && api.Status == http.StatusNotFound {
+		return r.unlisted(ctx, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -97,6 +100,19 @@ func (r *reader) threads(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// unlisted tells why the listing of pull requests is not there: errOff when
+// the repository has turned them off, else the listing's own error.
+func (r *reader) unlisted(ctx context.Context, err error) error {
+	now, asked := r.gh.Features(ctx, r.ref)
+	switch {
+	case asked != nil:
+		return fmt.Errorf("%w; nor can the repository be asked for: %w", err, asked)
+	case now.ID == r.repoID && !now.Pulls:
+		return errOff
+	}
+	return err
 }
 
 // known returns what is stored of a thread; its version is zero when nothing

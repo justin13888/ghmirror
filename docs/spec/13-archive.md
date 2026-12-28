@@ -51,7 +51,10 @@ of the repository's sync.
 
 1. Issues and pull requests are listed by last change, back to an hour before
    the last successful read, and so are all comments: an edited comment does not
-   move its issue. What has changed is fetched whole.
+   move its issue. What has changed is fetched whole. A listing that is not there
+   because the repository has turned issues or pull requests off is no failure:
+   for a `404` of the pull requests the repository itself is asked, and unless it
+   says so under the same ID, the `404` is an error.
 2. Once a day the listings are read to their end. An item that is missing, or has
    another number of comments than stored, is asked for by itself; `404`, `410`
    or a move to another repository means that it is deleted, once the repository
