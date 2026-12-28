@@ -42,9 +42,11 @@ func TestLFSCloneWithTheRealClient(t *testing.T) {
 
 	door := relay.New(t)
 	base := "http://" + door.Addr()
-	p := serve(t, t.TempDir(),
+	// The objects go to a directory that is not in the data directory.
+	data, objects := t.TempDir(), filepath.Join(t.TempDir(), "disk")
+	p := serve(t, data,
 		"GHM_APP_KEY_FILE="+gh.KeyFile(true), "GHM_GITHUB_API_URL="+gh.URL, "GHM_GITHUB_URL="+up.URL,
-		"GHM_PUBLIC_URL="+base, "GHM_POLL_INTERVAL=1s", "GHM_LFS=true",
+		"GHM_PUBLIC_URL="+base, "GHM_POLL_INTERVAL=1s", "GHM_LFS=true", "GHM_LFS_DIR="+objects,
 		"GHM_OIDC_ISSUER="+idp.URL, "GHM_OIDC_CLIENT_ID="+idp.ClientID, "GHM_OIDC_CLIENT_SECRET_FILE="+idp.ClientSecretFile(t))
 	door.To(p.public)
 	jar, err := cookiejar.New(nil)
@@ -79,6 +81,12 @@ func TestLFSCloneWithTheRealClient(t *testing.T) {
 		}
 	}
 	stored("1")
+	if info, err := os.Stat(filepath.Join(objects, "objects", lost[:2], lost[2:4], lost)); err != nil || info.Size() != int64(len(discarded)) {
+		t.Errorf("the object in GHM_LFS_DIR: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "lfs")); !os.IsNotExist(err) {
+		t.Errorf("the data directory has an lfs directory too: %v", err)
+	}
 	cred := mintCredential(t, browser, base)
 
 	// The user's side: git asks for the password, and git-lfs is installed.
