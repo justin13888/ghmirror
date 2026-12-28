@@ -165,6 +165,7 @@ func TestAcceptance_StoragePages(t *testing.T) {
 		t.Errorf("%s: not the repositories of the organisation by size", target)
 	}
 	chartsOf(t, target, w.Body.String())
+	wantPage(t, "past the last repository", e.get(target+"?page=9"), http.StatusOK, `colspan="10">There are no more.`)
 
 	target = storage[2]
 	w = e.get(target)
@@ -240,7 +241,7 @@ func TestStorageStates(t *testing.T) {
 	wantPage(t, "two volumes", e.get("/-/storage"), http.StatusOK, "Volume of the repositories", "Volume of the Git LFS objects",
 		"Below the minimum of 2 B free: fetching Git LFS objects pauses")
 
-	// Without LFS nothing speaks of it, except the split in the tables.
+	// Without LFS nothing speaks of it.
 	set(state.Storage{})
 	e.measured(1, state.UsageBytes{GitLive: 10},
 		state.SnapshotUsage{TakenAt: e.Clock.Now(), Git: 10}, state.SnapshotUsage{TakenAt: e.Clock.Now().Add(-time.Hour), Git: 9, ArchivedAt: e.Clock.Now()})
@@ -249,6 +250,23 @@ func TestStorageStates(t *testing.T) {
 	wantPage(t, "retention of forever", w, http.StatusOK, "never: retention is forever", "No snapshot here holds anything alone")
 	if strings.Contains(w.Body.String(), "LFS") {
 		t.Error("the page of a repository mentions LFS though it is off")
+	}
+	for target, want := range map[string]string{
+		"/-/storage":             cells("Live git", "10 B", "Retained git", "0 B", "Overhead", "0 B"),
+		"/-/storage/Acme":        cells("Live git", "10 B", "Retained git", "0 B", "Overhead", "0 B"),
+		"/-/storage/Acme?page=9": `colspan="8">There are no more.`,
+	} {
+		w := e.get(target)
+		wantPage(t, target+" with LFS off", w, http.StatusOK, want)
+		body := w.Body.String()
+		if strings.Contains(body, "LFS") {
+			t.Errorf("%s mentions LFS though it is off", target)
+		}
+		// The table of repositories is the last of a page.
+		_, table, _ := strings.Cut(body, `aria-label="Repositories by size"`)
+		if head, _, _ := strings.Cut(table, "</thead>"); strings.Count(head, "<th") != 1+8 { // with <thead>
+			t.Errorf("%s: not 8 columns: %s", target, head)
+		}
 	}
 
 	e.must(e.State.RecordUsage(ctx, 1, state.RepoUsage{MeasuredAt: e.Clock.Now(), Snapshots: 900, Unattributed: true},

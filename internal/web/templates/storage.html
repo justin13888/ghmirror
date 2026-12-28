@@ -33,5 +33,9 @@
 {{end}}</tbody></table></div>
 {{template "sizepager" .Pager}}
 <h2>Largest repositories</h2>
-{{template "storagerows" .Largest}}{{end}}
+{{template "storagehead" .LFS}}{{range .Largest}}<tr>
+{{template "storagegit" .}}{{if $lfs}}{{template "storagelfs" .}}{{end}}{{template "storagerest" .}}
+</tr>
+{{else}}{{template "storagenone" .LFS}}
+{{end}}{{template "storagefoot"}}{{end}}
 {{end}}{{end}}
