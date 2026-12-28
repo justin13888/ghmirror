@@ -72,6 +72,29 @@ var (
 	credentialText = regexp.MustCompile(`<code>(ghm_[A-Za-z0-9_.-]+)</code>`)
 )
 
+// mintCredential creates a clone credential on the page for it, signing the
+// browser in on the way if it is not.
+func mintCredential(t *testing.T, browser *http.Client, base string) string {
+	t.Helper()
+	form := getPage(t, browser, base+"/auth/credential")
+	csrf := credentialForm.FindStringSubmatch(form.body)
+	if csrf == nil {
+		t.Fatalf("no credential form:\n%s", form.body)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/auth/credential",
+		strings.NewReader(url.Values{"csrf": {csrf[1]}}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", base)
+	minted := credentialText.FindStringSubmatch(fetchPage(t, browser, req).body)
+	if minted == nil {
+		t.Fatal("no credential on the page")
+	}
+	return minted[1]
+}
+
 // The real binary, from the outside, as a reader meets it: nothing without
 // signing in; sign-in through the identity provider; a clone credential;
 // `git clone` over HTTP; and, after upstream rewrites history, the
@@ -152,24 +175,7 @@ func TestSignInCloneAndRecoverThroughTheBinary(t *testing.T) {
 		t.Errorf("status page: %d\n%s", status.status, status.body)
 	}
 
-	// Mint a clone credential.
-	form := getPage(t, browser, base+"/auth/credential")
-	csrf := credentialForm.FindStringSubmatch(form.body)
-	if csrf == nil {
-		t.Fatalf("no credential form:\n%s", form.body)
-	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/auth/credential",
-		strings.NewReader(url.Values{"csrf": {csrf[1]}}.Encode()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", base)
-	minted := credentialText.FindStringSubmatch(fetchPage(t, browser, req).body)
-	if minted == nil {
-		t.Fatal("no credential on the page")
-	}
-	cred := minted[1]
+	cred := mintCredential(t, browser, base)
 
 	// Clone over HTTP with it.
 	clone := filepath.Join(t.TempDir(), "clone.git")
