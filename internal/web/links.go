@@ -41,6 +41,7 @@ func escapePath(p string) string {
 func (l links) Home() string    { return l.base }
 func (l links) Refs() string    { return l.base + "/-/refs" }
 func (l links) History() string { return l.base + "/-/history" }
+func (l links) Storage() string { return l.base + "/-/storage" }
 
 func (l links) at(kind, rev, p string) string {
 	u := l.base + "/-/" + kind + "/" + escapePath(rev)
@@ -74,4 +75,10 @@ func paged(u string, n int) string {
 		return u
 	}
 	return u + "?page=" + strconv.Itoa(n)
+}
+
+// splitName returns the owner of a repository in lower case, and its own name.
+func splitName(fullName string) (owner, name string) {
+	owner, name, _ = strings.Cut(fullName, "/")
+	return strings.ToLower(owner), name
 }

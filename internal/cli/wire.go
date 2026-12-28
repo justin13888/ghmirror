@@ -88,6 +88,10 @@ func wireServe(ctx context.Context, c *Components) error {
 	}
 	s, err := sched.New(sched.Options{
 		State: c.State, Mirrors: c.Mirrors, GitHub: gh, Guard: guard, Retention: pass, LFS: objects, Filter: filter,
+		Storage: sched.StorageOptions{
+			DataDir: c.Layout.Root, LFSDir: cfg.LFSDir, MinFree: cfg.MinFree, LFSMinFree: cfg.LFSMinFree,
+			LFSMaxTotal: cfg.LFSMaxTotal, Retention: cfg.Retention,
+		},
 		PollInterval: cfg.PollInterval, Workers: cfg.Workers, HealthcheckPingURL: cfg.HealthcheckPingURL,
 		Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
 	})

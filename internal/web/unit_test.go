@@ -23,6 +23,11 @@ func TestParse(t *testing.T) {
 	}{
 		{"/", Route{Kind: KindList}},
 		{"/-/status", Route{Kind: KindStatus}},
+		{"/-/storage", Route{Kind: KindStorage}},
+		{"/-/storage/acme", Route{Kind: KindStorageOrg, Org: "acme"}},
+		{"/-/storage/", Route{}}, {"/-/storage/acme/x", Route{}},
+		{"/acme/widget/-/storage", Route{Kind: KindStorageRepo, Repo: "acme/widget"}},
+		{"/acme/widget/-/storage/x", Route{}},
 		{"/acme/widget", Route{Kind: KindRepo, Repo: "acme/widget"}},
 		{"/acme/widget~7", Route{Kind: KindRepo, Repo: "acme/widget~7"}},
 		{"/acme/widget/-/tree", Route{Kind: KindTree, Repo: "acme/widget"}},
@@ -50,7 +55,7 @@ func TestParse(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	for _, s := range []string{"/", "/-/status", "/a/b", "/a/b/-/tree/main/x", "/a/b/-/commit/x", "//", "/a/b/-/"} {
+	for _, s := range []string{"/", "/-/status", "/a/b", "/a/b/-/tree/main/x", "/a/b/-/commit/x", "/-/storage/a", "//", "/a/b/-/"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, p string) {
@@ -59,8 +64,8 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("Parse(%q) has no template", p)
 		}
 		switch r.Kind {
-		case KindNotFound, KindList, KindStatus:
-			if r.Repo != "" || r.Rest != "" {
+		case KindNotFound, KindList, KindStatus, KindStorage, KindStorageOrg:
+			if r.Repo != "" || r.Rest != "" || (r.Kind == KindStorageOrg) != (r.Org != "") {
 				t.Fatalf("Parse(%q) = %+v", p, r)
 			}
 			return

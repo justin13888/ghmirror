@@ -20,6 +20,7 @@ var templateFS embed.FS
 // pageNames are the page templates; each is parsed with the layout.
 var pageNames = []string{
 	"list", "status", "summary", "tree", "blob", "commits", "commit", "refs", "history", "snapshot", "message",
+	"storage", "storage_org", "storage_repo",
 }
 
 type pageSet map[string]*template.Template
@@ -44,7 +45,7 @@ type page struct {
 	Viewer *Viewer
 	// Repo is set on repository pages: the heading and the tabs.
 	Repo *repoHead
-	// Tab is the active tab: code, commits, refs or history.
+	// Tab is the active tab: code, commits, refs, history or storage.
 	Tab  string
 	Data any
 }

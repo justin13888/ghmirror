@@ -12,14 +12,16 @@ import (
 // fetchLFS starts mirroring the LFS objects of a repository that has just
 // been synced, unless that is still going on from an earlier cycle. It does
 // not wait, and a failure is not one of the repository's sync: its git
-// history is mirrored and served, and lfs.Mirror records and retries.
-func (s *Scheduler) fetchLFS(ctx context.Context, c *cycle, id int64) {
+// history is mirrored and served, and lfs.Mirror records and retries. It
+// reports whether it did start; then the repository is measured at the end.
+func (s *Scheduler) fetchLFS(ctx context.Context, c *cycle, id int64) bool {
 	if s.lfs == nil || !s.claimLFS(id) {
-		return
+		return false
 	}
-	c.lfs.Add(1)
+	c.after.Add(1)
 	s.jobs.Go(func() {
-		defer c.lfs.Done()
+		defer c.after.Done()
+		defer s.measure(ctx, c, id, false)
 		defer s.releaseLFS(id)
 		select {
 		case s.lfsSem <- struct{}{}:
@@ -45,6 +47,7 @@ func (s *Scheduler) fetchLFS(ctx context.Context, c *cycle, id int64) {
 			c.log.WarnContext(ctx, "lfs: mirroring the objects failed", "repo_id", id, "name", row.FullName, "error", err.Error())
 		}
 	})
+	return true
 }
 
 func (s *Scheduler) claimLFS(id int64) bool {

@@ -172,6 +172,9 @@ func (p *Pass) RemoveExpired(ctx context.Context) (int, error) {
 			errs = append(errs, fmt.Errorf("retention: %w", err))
 			continue
 		}
+		if err := p.state.ForgetUsage(ctx, row.ID); err != nil {
+			errs = append(errs, fmt.Errorf("retention: %w", err))
+		}
 		if had {
 			removed++
 			p.metrics.RemovedRepos.Inc()
@@ -284,7 +287,7 @@ func (p *Pass) expire(ctx context.Context, id int64, cutoff time.Time, res *Resu
 		}
 		return err
 	}
-	if len(out.Refs) == 0 {
+	if len(out.Refs) == 0 && out.ReclaimedBytes == 0 {
 		return nil
 	}
 	p.log.InfoContext(ctx, "retention: expired archive refs", "repo_id", id,

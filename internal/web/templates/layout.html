@@ -13,6 +13,7 @@
 <a class="brand" href="/">ghmirror</a>
 <nav>
 <a href="/">Repositories</a>
+<a href="/-/storage">Storage</a>
 <a href="/-/status">Status</a>
 <a href="/auth/credential">Clone credential</a>
 </nav>
@@ -36,6 +37,7 @@
 <a href="{{.Links.Commits ""}}"{{if eq $.Tab "commits"}} class="active"{{end}}>Commits</a>
 <a href="{{.Links.Refs}}"{{if eq $.Tab "refs"}} class="active"{{end}}>Branches and tags</a>
 <a href="{{.Links.History}}"{{if eq $.Tab "history"}} class="active"{{end}}>History</a>
+<a href="{{.Links.Storage}}"{{if eq $.Tab "storage"}} class="active"{{end}}>Storage</a>
 </nav>{{end}}
 </div>{{end}}
 {{template "content" .}}
@@ -79,8 +81,51 @@
 <td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if .Private}} <span class="badge">private</span>{{end}}{{if .Archived}} <span class="badge">archived</span>{{end}}{{if .Fork}} <span class="badge">fork</span>{{end}}</td>
 <td><span class="badge status-{{.Status}}">{{.Status}}</span>{{if .NotMirrored}} <span class="muted">not mirrored yet</span>{{end}}</td>
 <td>{{template "time" .LastSync}}</td>
-<td class="num">{{.Size}}</td>
+<td class="num">{{if .StorageURL}}<a href="{{.StorageURL}}">{{.Size}}</a>{{else}}{{.Size}}{{end}}</td>
 <td class="err">{{.LastError}}</td>
 </tr>
 {{end}}</tbody>
 </table>{{end}}
+
+{{define "tiles"}}<dl class="tiles">{{range .}}
+<div><dt>{{.Name}}</dt><dd><strong>{{.Value}}</strong> <span class="muted">{{.Note}}</span></dd></div>{{end}}
+</dl>{{end}}
+
+{{define "legend"}}<ul class="legend">{{range .}}
+<li><span class="key {{.Class}}"></span>{{.Name}}</li>{{end}}
+</ul>{{end}}
+
+{{define "figures"}}<table class="list figures" aria-label="Figures of the chart above">
+<thead><tr><th>Part</th><th class="num">Size</th></tr></thead>
+<tbody>{{range .}}<tr><td>{{if .Class}}<span class="key {{.Class}}"></span>{{end}}{{.Name}}{{if .Note}} <span class="muted">{{.Note}}</span>{{end}}</td><td class="num">{{.Size}}</td></tr>
+{{end}}</tbody></table>{{end}}
+
+{{define "storagelegend"}}<ul class="legend"><li><span class="key s-live"></span>Live git history</li><li><span class="key s-retained"></span>Retained git history</li>{{if .}}<li><span class="key s-lfs"></span>Git LFS</li>{{end}}<li><span class="key s-other"></span>Git overhead</li></ul>{{end}}
+
+{{define "trend"}}<section class="card">
+<h2>Growth</h2>
+{{if .Chart}}{{.Chart}}
+{{template "legend" .Legend}}
+{{else}}<p class="muted">There is one sample a day. The chart starts with the second.</p>{{end}}
+<details><summary>Show as a table</summary>
+<div class="scroll" role="region" aria-label="Storage used by day" tabindex="0"><table class="list stack">
+<thead><tr><th>Day (UTC)</th><th class="num">Total</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Overhead</th></tr></thead>
+<tbody>{{$lfs := .LFS}}{{range .Rows}}<tr><td class="when">{{.Day}}</td><td class="num" data-label="Total">{{.Total}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td>{{if $lfs}}<td class="num" data-label="Git LFS">{{.LFS}}</td>{{end}}<td class="num" data-label="Overhead">{{.Other}}</td></tr>
+{{end}}</tbody></table></div></details>
+</section>{{end}}
+
+{{define "storagerows"}}<div class="scroll" role="region" aria-label="Repositories by size" tabindex="0"><table class="list storage stack">
+<thead><tr><th>Repository</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th><th class="num">Git LFS</th><th class="num">Shared LFS</th><th class="num">Overhead</th><th>Last 30 days</th></tr></thead>
+<tbody>{{range .}}<tr>
+<td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if ne .Status "ok"}} <span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}</td>
+<td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td><td class="num" data-label="Git LFS">{{.LFS}}</td><td class="num" data-label="Shared LFS">{{if .Shared}}{{.Shared}}{{else}}–{{end}}</td><td class="num" data-label="Overhead">{{.Other}}</td>
+<td class="trend" data-label="Last 30 days">{{if .Spark}}{{.Spark}} <span>{{.Change}}</span>{{else}}<span class="muted">one day so far</span>{{end}}</td>
+</tr>
+{{else}}<tr><td class="muted" colspan="9">There are no more.</td></tr>
+{{end}}</tbody></table></div>{{end}}
+
+{{define "sizepager"}}{{if or .PrevURL .NextURL}}<nav class="pager">
+{{if .PrevURL}}<a href="{{.PrevURL}}" rel="prev">Previous</a>{{end}}
+<span class="muted">page {{.Page}}</span>
+{{if .NextURL}}<a href="{{.NextURL}}" rel="next">Next</a>{{end}}
+</nav>{{end}}{{end}}

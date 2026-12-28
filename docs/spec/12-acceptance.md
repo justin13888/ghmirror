@@ -35,4 +35,7 @@ unconditionally.
 | LFSLimits | An object over the limit on one, over the limit on all, or for which the volume has no room waits; nothing stored is evicted and git goes on |
 | LFSFailureIsolated | A missing, damaged or undeliverable LFS object, or an outage of the LFS API, fails no git sync, is reported, and is retried |
 | LFSRetention | An LFS object is removed when retention has removed the last history that references it, and not before |
+| StorageUsage | Live, retained and LFS bytes, and what each snapshot references and alone holds, agree with files of known size; a stored LFS object counts once in every total |
+| StorageFreed | When a snapshot expires, retention frees what the snapshot was said to hold alone |
+| StoragePages | The storage pages show these figures by organisation, repository and snapshot in script-free charts with a table each, and say what has not been measured |
 | ReadmeOnly | A new user reaches a working mirror using only the README (against the fakes) |

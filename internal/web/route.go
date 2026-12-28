@@ -13,6 +13,8 @@ const (
 	KindNotFound Kind = iota
 	KindList
 	KindStatus
+	KindStorage
+	KindStorageOrg
 	KindRepo
 	KindTree
 	KindBlob
@@ -23,6 +25,7 @@ const (
 	KindHistory
 	KindSnapshot
 	KindBundle
+	KindStorageRepo
 )
 
 // Route is a parsed request path.
@@ -31,6 +34,8 @@ type Route struct {
 	// Repo is "owner/name" or "owner/name~id" exactly as requested. It is
 	// resolved through the state DB and never becomes a filesystem path.
 	Repo string
+	// Org is the owner whose repositories are asked about.
+	Org string
 	// Rest is what follows the route keyword: "{rev}/{path}", a SHA, a
 	// timestamp, or nothing.
 	Rest string
@@ -40,22 +45,26 @@ type Route struct {
 var repoKinds = map[string]Kind{
 	"tree": KindTree, "blob": KindBlob, "raw": KindRaw, "commits": KindCommits, "commit": KindCommit,
 	"refs": KindRefs, "history": KindHistory, "snapshot": KindSnapshot, "bundle": KindBundle,
+	"storage": KindStorageRepo,
 }
 
 var templates = map[Kind]string{
-	KindNotFound: "other",
-	KindList:     "/",
-	KindStatus:   "/-/status",
-	KindRepo:     "/{repo}",
-	KindTree:     "/{repo}/-/tree/{rev}/{path}",
-	KindBlob:     "/{repo}/-/blob/{rev}/{path}",
-	KindRaw:      "/{repo}/-/raw/{rev}/{path}",
-	KindCommits:  "/{repo}/-/commits/{rev}",
-	KindCommit:   "/{repo}/-/commit/{sha}",
-	KindRefs:     "/{repo}/-/refs",
-	KindHistory:  "/{repo}/-/history",
-	KindSnapshot: "/{repo}/-/snapshot/{unix-ts}",
-	KindBundle:   "/{repo}/-/bundle",
+	KindNotFound:    "other",
+	KindList:        "/",
+	KindStatus:      "/-/status",
+	KindStorage:     storagePath,
+	KindStorageOrg:  storagePath + "/{org}",
+	KindRepo:        "/{repo}",
+	KindTree:        "/{repo}/-/tree/{rev}/{path}",
+	KindBlob:        "/{repo}/-/blob/{rev}/{path}",
+	KindRaw:         "/{repo}/-/raw/{rev}/{path}",
+	KindCommits:     "/{repo}/-/commits/{rev}",
+	KindCommit:      "/{repo}/-/commit/{sha}",
+	KindRefs:        "/{repo}/-/refs",
+	KindHistory:     "/{repo}/-/history",
+	KindSnapshot:    "/{repo}/-/snapshot/{unix-ts}",
+	KindBundle:      "/{repo}/-/bundle",
+	KindStorageRepo: "/{repo}/-/storage",
 }
 
 // Templates lists the route templates Parse can yield, sorted.
@@ -81,6 +90,14 @@ func Parse(p string) Route {
 		return Route{Kind: KindList}
 	case "/-/status":
 		return Route{Kind: KindStatus}
+	case storagePath:
+		return Route{Kind: KindStorage}
+	}
+	if org, ok := strings.CutPrefix(p, storagePath+"/"); ok {
+		if org == "" || strings.Contains(org, "/") {
+			return Route{}
+		}
+		return Route{Kind: KindStorageOrg, Org: org}
 	}
 	rest, ok := strings.CutPrefix(p, "/")
 	if !ok {
@@ -103,7 +120,7 @@ func Parse(p string) Route {
 	}
 	tail := strings.Join(seg[4:], "/")
 	switch kind {
-	case KindRefs, KindHistory, KindBundle:
+	case KindRefs, KindHistory, KindBundle, KindStorageRepo:
 		if len(seg) != 4 {
 			return Route{}
 		}
