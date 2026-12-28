@@ -4,16 +4,26 @@ import (
 	"bytes"
 	"context"
 	"html/template"
+	"time"
 
-	"github.com/alecthomas/chroma/v2"
-	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	chromahtml "github.com/alecthomas/chroma/v3/formatters/html"
+	"github.com/alecthomas/chroma/v3/lexers"
+	"github.com/alecthomas/chroma/v3/styles"
 )
 
 // maxHighlight is the largest file that is tokenised; larger ones are
 // printed plain. Lexers are regular expressions run over untrusted text.
 const maxHighlight = 256 << 10
+
+// maxMatch bounds one attempt to match one lexer rule. A lexer looks at
+// nothing else while it matches, so this is also how long a runaway
+// expression can hold a render slot after its page gave up; the library's
+// own limit is as long as the whole render budget.
+const maxMatch = 250 * time.Millisecond
+
+// The library reads its limit when a lexer is first used.
+func init() { chroma.MatchTimeout = maxMatch }
 
 // codeFormatter emits CSS classes only: the content security policy
 // forbids inline styles. Lines are numbered and linkable as #L<n>.
@@ -79,22 +89,27 @@ type highlighter func(lexer chroma.Lexer, source string, stop <-chan struct{}) (
 
 // format tokenises and renders; ok is false when the lexer failed or stop
 // was closed before the last token (nil: never stopped). A lexer cannot be
-// interrupted inside one token, so stop is looked at between them.
+// interrupted inside one token, so stop is looked at between them. A lexer
+// that fails part-way panics; the formatter turns that into its error.
 func format(lexer chroma.Lexer, source string, stop <-chan struct{}) (template.HTML, bool) {
-	tokens, err := lexer.Tokenise(nil, source)
+	tokens, err := lexer.Tokenise(source)
 	if err != nil {
 		return "", false
 	}
 	late := false
-	bounded := chroma.Iterator(func() chroma.Token {
-		select {
-		case <-stop:
-			late = true
-			return chroma.EOF
-		default:
-			return tokens()
+	bounded := func(yield func(chroma.Token) bool) {
+		for token := range tokens {
+			select {
+			case <-stop:
+				late = true
+				return
+			default:
+			}
+			if !yield(token) {
+				return
+			}
 		}
-	})
+	}
 	var buf bytes.Buffer
 	if err := codeFormatter.Format(&buf, styles.Fallback, bounded); err != nil || late {
 		return "", false
