@@ -311,7 +311,8 @@ flux -n ghmirror reconcile helmrelease ghmirror --force
 ```
 
 The last one retries the upgrade, which restarts the pod on the same volume.
-Without Flux, run your `helm upgrade` with `--force-conflicts` instead.
+Without Flux, run your `helm upgrade` instead; Helm 4 needs
+`--server-side=true --force-conflicts` for it.
 
 ## Monitoring
 
