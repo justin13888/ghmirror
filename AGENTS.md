@@ -32,11 +32,12 @@ The `vibe-check` job in CI also checks the commit messages and the pull request
 title, and a known vulnerability in called code fails it even when the default
 branch already has it.
 
-CI also runs `mise run e2e:dex` (OIDC against a real Dex), `mise run e2e:k8s`
-(image, chart and Flux on k3d) and a release dry run (both image platforms,
-chart package). `e2e:k8s` needs docker, or rootless podman with its
-docker-compatible socket and the `cpuset` cgroup controller delegated to your
-user. Chart changes are covered by `chart:lint`, `chart:validate` and
+CI also runs `mise run e2e:dex` (OIDC against a real Dex),
+`mise run e2e:symbolon` (OIDC with a client key against a real symbolon),
+`mise run e2e:k8s` (image, chart and Flux on k3d) and a release dry run (both
+image platforms, chart package). `e2e:k8s` needs docker, or rootless podman
+with its docker-compatible socket and the `cpuset` cgroup controller delegated
+to your user. Chart changes are covered by `chart:lint`, `chart:validate` and
 `chart:invariants`, all part of `check`.
 
 - No file over 400 lines (`mise run file-length`). Split by responsibility;

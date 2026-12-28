@@ -3,11 +3,12 @@
 #
 #   cp .env.example .env    # fill in the four required settings
 #   mkdir -p secrets        # put the GitHub App's private key in secrets/app.pem
+#                           # and the OIDC client secret in secrets/oidc-client-secret
 #   podman compose up -d    # or: docker compose up -d
 #
-# The service runs as UID/GID 65532 and must be able to read the key file:
-#   rootless podman:  podman unshare chown 65532:65532 secrets/app.pem
-#   docker:           sudo chown 65532:65532 secrets/app.pem
+# The service runs as UID/GID 65532 and must be able to read both files:
+#   rootless podman:  podman unshare chown 65532:65532 secrets/*
+#   docker:           sudo chown 65532:65532 secrets/*
 #
 # Port 8080 is the mirror itself; put a TLS-terminating reverse proxy in front
 # of it (GHM_PUBLIC_URL is its https URL). Port 9090 is the unauthenticated ops
@@ -27,16 +28,18 @@ services:
     environment:
       GHM_APP_KEY_FILE: /run/secrets/github-app-key
       GHM_DATA_DIR: /data
+      GHM_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
+      # For a provider that enforces FAPI 2.0, a client key instead: replace
+      # the line above, and the secret's volume below, with
+      # GHM_OIDC_CLIENT_KEY_FILE: /run/secrets/oidc-client-key
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:9090:9090"
     volumes:
       - data:/data
       - ./secrets/app.pem:/run/secrets/github-app-key:ro,Z
-      # For a confidential OIDC client, set
-      # GHM_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc-client-secret in .env and
-      # uncomment:
-      # - ./secrets/oidc-client-secret:/run/secrets/oidc-client-secret:ro,Z
+      - ./secrets/oidc-client-secret:/run/secrets/oidc-client-secret:ro,Z
+      # - ./secrets/oidc-client-key.pem:/run/secrets/oidc-client-key:ro,Z
     read_only: true
     tmpfs:
       - /tmp

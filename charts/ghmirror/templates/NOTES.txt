@@ -8,6 +8,10 @@ Reach it at {{ .Values.publicUrl }}
 
 Sign in with your OIDC provider ({{ .Values.oidc.issuer }}); its client
 {{ .Values.oidc.clientId | quote }} needs the redirect URI {{ .Values.publicUrl | trimSuffix "/" }}/auth/callback.
+{{- if .Values.oidc.clientKey.existingSecret }}
+Register the client's public key there too; this prints it:
+  kubectl -n {{ .Release.Namespace }} exec {{ include "ghmirror.fullname" . }}-0 -- ghmirror check
+{{- end }}
 To clone, mint a credential at {{ .Values.publicUrl | trimSuffix "/" }}/auth/credential.
 
 Metrics, health and readiness are on Service {{ include "ghmirror.opsServiceName" . }}:9090

@@ -31,9 +31,11 @@ type Config struct {
 	OIDCIssuer string
 	// OIDCClientID is the OAuth client ID.
 	OIDCClientID string
-	// OIDCClientSecretFile is the path of the client secret; empty for a
-	// public (PKCE-only) client.
+	// OIDCClientSecretFile and OIDCClientKeyFile are the paths of the
+	// client secret and of the client's private key. Exactly one is set;
+	// the key is for providers that enforce FAPI 2.0.
 	OIDCClientSecretFile string
+	OIDCClientKeyFile    string
 	// DataDir holds the repositories and the state DB.
 	DataDir string
 	// Include and Exclude are lower-cased globs on "owner/repo"
@@ -111,6 +113,7 @@ var keys = []key{
 	{name: "oidc_issuer", required: true, set: func(c *Config, v string) (err error) { c.OIDCIssuer, err = parseURL(v); return }},
 	{name: "oidc_client_id", required: true, set: func(c *Config, v string) error { c.OIDCClientID = v; return nil }},
 	{name: "oidc_client_secret_file", set: func(c *Config, v string) error { c.OIDCClientSecretFile = v; return nil }},
+	{name: "oidc_client_key_file", set: func(c *Config, v string) error { c.OIDCClientKeyFile = v; return nil }},
 	{name: "data_dir", local: true, def: "/data", set: func(c *Config, v string) (err error) { c.DataDir, err = parseDir(v); return }},
 	{name: "include", list: true, def: "*/*", set: func(c *Config, v string) (err error) { c.Include, err = parseGlobs(v); return }},
 	{name: "exclude", list: true, set: func(c *Config, v string) (err error) { c.Exclude, err = parseGlobs(v); return }},
@@ -238,6 +241,9 @@ func build(scope Scope, env, file map[string]string, path string) (*Config, erro
 		if err := k.set(c, value); err != nil {
 			errs = append(errs, fmt.Errorf("config: %s: %w", source, err))
 		}
+	}
+	if scope == ScopeServe && (c.OIDCClientSecretFile == "") == (c.OIDCClientKeyFile == "") {
+		errs = append(errs, errors.New("config: exactly one of GHM_OIDC_CLIENT_SECRET_FILE and GHM_OIDC_CLIENT_KEY_FILE is required"))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err

@@ -39,12 +39,12 @@ func wirePublic(c *Components, scheduler *sched.Scheduler) error {
 	if err != nil {
 		return err
 	}
-	secret, err := clientSecret(cfg)
+	secret, clientKey, err := clientProof(cfg)
 	if err != nil {
 		return err
 	}
 	opts := server.Options{
-		PublicURL: cfg.PublicURL, OIDCIssuer: cfg.OIDCIssuer, OIDCClientID: cfg.OIDCClientID, OIDCClientSecret: secret,
+		PublicURL: cfg.PublicURL, OIDCIssuer: cfg.OIDCIssuer, OIDCClientID: cfg.OIDCClientID, OIDCClientSecret: secret, OIDCClientKey: clientKey,
 		SessionKey: key, State: c.State, Mirror: c.Mirrors, Git: c.Git, TmpDir: c.Layout.Tmp,
 		Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
 	}
@@ -58,17 +58,50 @@ func wirePublic(c *Components, scheduler *sched.Scheduler) error {
 		return err
 	}
 	p := &publicServer{addr: cfg.HTTPAddr, handler: handler, log: c.Logger.With("service", PublicService)}
-	c.Add(Service{Name: PublicService, Start: p.Listen, Run: p.Serve})
+	start := p.Listen
+	if clientKey != nil {
+		start = func(ctx context.Context) error {
+			if err := checkProvider(ctx, handler.Auth(), p.log); err != nil {
+				return err
+			}
+			return p.Listen(ctx)
+		}
+	}
+	c.Add(Service{Name: PublicService, Start: start, Run: p.Serve})
 	c.Readiness.Register(PublicListenerReadyCheck, p.Ready)
 	return nil
 }
 
-// clientSecret reads the OIDC client secret; "" for a public PKCE client.
-func clientSecret(cfg *config.Config) (string, error) {
-	if cfg.OIDCClientSecretFile == "" {
-		return "", nil
+// clientProof reads what proves this service to the identity provider: the
+// client secret, or the client key. The configuration names exactly one.
+func clientProof(cfg *config.Config) (string, *auth.ClientKey, error) {
+	if cfg.OIDCClientKeyFile != "" {
+		key, err := auth.ReadClientKeyFile(cfg.OIDCClientKeyFile)
+		return "", key, err
 	}
-	return auth.ReadSecretFile(cfg.OIDCClientSecretFile)
+	secret, err := auth.ReadSecretFile(cfg.OIDCClientSecretFile)
+	return secret, nil, err
+}
+
+// providerCheckTimeout bounds how long the startup waits for the identity
+// provider's metadata.
+const providerCheckTimeout = 5 * time.Second
+
+// checkProvider refuses to start against a provider whose metadata shows
+// that it cannot work with the client key. One that does not answer stops
+// neither mirroring nor readers who are signed in: it is checked again at
+// the first sign-in.
+func checkProvider(ctx context.Context, a *auth.Auth, log *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(ctx, providerCheckTimeout)
+	defer cancel()
+	err := a.Discover(ctx)
+	if errors.Is(err, auth.ErrUnsupportedProvider) {
+		return err
+	}
+	if err != nil {
+		log.WarnContext(ctx, "the identity provider could not be checked at startup; the first sign-in checks it", "error", err.Error())
+	}
+	return nil
 }
 
 // schedulerStatus adapts the scheduler to the status page.
@@ -182,19 +215,24 @@ func checkOIDC(ctx context.Context, cc *CheckContext) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := clientSecret(cfg); err != nil {
+	_, key, err := clientProof(cfg)
+	if err != nil {
 		return "", err
 	}
-	doc, err := auth.DiscoverIssuer(ctx, cfg.OIDCIssuer, nil)
+	doc, err := auth.DiscoverIssuer(ctx, cfg.OIDCIssuer, key != nil, nil)
 	if err != nil {
 		return "", err
 	}
 	cc.Listf("authorization endpoint  %s", doc.AuthorizationEndpoint)
 	cc.Listf("token endpoint          %s", doc.TokenEndpoint)
+	if key != nil {
+		cc.Listf("pushed request endpoint %s", doc.PushEndpoint)
+		cc.Listf("public key to register  %s", key.PublicJWK())
+	}
 	cc.Listf("redirect URI to register  %s", strings.TrimSuffix(cfg.PublicURL, "/")+auth.CallbackPath)
-	client := "public client (PKCE, no secret)"
-	if cfg.OIDCClientSecretFile != "" {
-		client = "confidential client (secret file readable)"
+	client := "client secret (file readable)"
+	if key != nil {
+		client = "client key (FAPI 2.0: private_key_jwt, pushed requests, DPoP)"
 	}
 	return fmt.Sprintf("issuer %s answers discovery; client %s, %s", cfg.OIDCIssuer, cfg.OIDCClientID, client), nil
 }

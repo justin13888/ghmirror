@@ -12,7 +12,7 @@ import (
 func fuzzAuth(tb testing.TB) *Auth {
 	tb.Helper()
 	a, err := New(Options{
-		PublicURL: testPublicURL, Issuer: "https://idp.example", ClientID: "c",
+		PublicURL: testPublicURL, Issuer: "https://idp.example", ClientID: "c", ClientSecret: "s",
 		Key: testKey(), Clock: clock.NewFake(t0),
 	})
 	if err != nil {

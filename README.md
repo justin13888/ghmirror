@@ -56,9 +56,8 @@ can then install it.
 Any OpenID Connect provider works. In Zitadel, add an application to a
 project:
 
-- Application type **Web**, authentication method **PKCE**. (With **Basic**
-  instead, put the client secret in a Secret under the key `client-secret`
-  and set `oidc.clientSecret.existingSecret` to its name.)
+- Application type **Web**, authentication method **Basic**. Save the client
+  secret it shows in a file named `oidc-client-secret`.
 - Redirect URI `<publicUrl>/auth/callback`; no post-logout URI.
 - ghmirror requests the scopes `openid profile email`. Optional: **User Info
   inside ID Token** saves the userinfo request it otherwise makes for the name.
@@ -69,17 +68,35 @@ Who may sign in is decided in Zitadel alone: every user it signs in can read
 everything mirrored. To limit it to users you grant the project, turn on the
 project's **Check authorization on Authentication**.
 
+### With a client key (FAPI 2.0)
+
+A provider that enforces FAPI 2.0, such as symbolon, takes a key instead of
+the secret. Set exactly one of the two:
+
+- Make an Ed25519 key in PKCS #8 PEM: `openssl genpkey -algorithm ed25519`.
+- Put it in a Secret under the key `client-key.pem` and set
+  `oidc.clientKey.existingSecret` to its name, in place of
+  `oidc.clientSecret`. `compose.yaml` says what to change there.
+- `ghmirror check` ([Use it](#5-use-it)) prints the public key as a JSON Web
+  Key. Register that at the provider; in symbolon it goes in the app's `keys`.
+
+The provider must support `private_key_jwt`, pushed requests and DPoP with
+EdDSA, and return `iss`. If its metadata says otherwise, ghmirror does not
+start and names what is missing.
+
 ## 4. Run it
 
 ### Kubernetes with Flux
 
-Create the namespace, the Secret with the App's private key, and a pull
-secret for ghcr.io (a token with `read:packages`):
+Create the namespace, the Secrets with the App's private key and the OIDC
+client secret, and a pull secret for ghcr.io (a token with `read:packages`):
 
 ```bash
 kubectl create namespace ghmirror
 kubectl -n ghmirror create secret generic ghmirror-github-app \
   --from-file=private-key.pem=ghmirror-app.private-key.pem
+kubectl -n ghmirror create secret generic ghmirror-oidc \
+  --from-file=client-secret=oidc-client-secret
 kubectl -n ghmirror create secret docker-registry ghcr \
   --docker-server=ghcr.io --docker-username=<github-user> --docker-password=<token>
 ```
@@ -126,6 +143,8 @@ spec:
     oidc:
       issuer: https://id.example.com
       clientId: "<client id>"
+      clientSecret:
+        existingSecret: ghmirror-oidc
     persistence:
       size: 50Gi
 ```
@@ -161,7 +180,8 @@ for `GHM_PUBLIC_URL` and forwards to `127.0.0.1:8080`:
 cp .env.example .env    # set GHM_APP_ID, GHM_PUBLIC_URL, GHM_OIDC_ISSUER, GHM_OIDC_CLIENT_ID
 mkdir -p secrets
 cp ghmirror-app.private-key.pem secrets/app.pem
-podman unshare chown 65532:65532 secrets/app.pem    # docker: sudo chown 65532:65532 secrets/app.pem
+cp oidc-client-secret secrets/oidc-client-secret
+podman unshare chown 65532:65532 secrets/*    # docker: sudo chown 65532:65532 secrets/*
 podman compose up -d    # docker: docker compose up -d
 ```
 

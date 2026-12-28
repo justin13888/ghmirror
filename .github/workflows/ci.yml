@@ -53,6 +53,23 @@ jobs:
         env:
           CONTAINER_ENGINE: docker
 
+  e2e-symbolon:
+    name: OIDC interop (symbolon, FAPI 2.0)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: go-${{ runner.os }}-
+      - run: mise run e2e:symbolon
+        env:
+          CONTAINER_ENGINE: docker
+
   e2e-k8s:
     name: Kubernetes end-to-end (k3d, Flux)
     runs-on: ubuntu-24.04
@@ -91,7 +108,7 @@ jobs:
   ci-ok:
     name: CI
     if: always()
-    needs: [vibe-check, e2e-dex, e2e-k8s, release-dry-run]
+    needs: [vibe-check, e2e-dex, e2e-symbolon, e2e-k8s, release-dry-run]
     runs-on: ubuntu-24.04
     steps:
       - name: All jobs succeeded or were skipped
