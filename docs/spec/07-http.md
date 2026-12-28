@@ -153,7 +153,9 @@ request is received under the bounds above, up to 1 MiB and 1000 objects. The
 download links start with `GHM_PUBLIC_URL` and carry no credential: the client
 sends the one it has. Downloads answer range requests; at most 64 run at once,
 the next gets `503` with `Retry-After`, and one that stops reading is ended as
-above. Errors are LFS API error documents.
+above. Errors are LFS API error documents. Only with `GHM_LFS` on do the status
+page and a repository's summary say what is stored, and what is missing and
+why.
 
 The route table is data (`server.Routes`): every route template with the
 authentication it is served behind, by which the server dispatches. A

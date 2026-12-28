@@ -11,9 +11,9 @@ import (
 )
 
 // The summary and the status page say which LFS objects are there, and why
-// others are not; without any they do not mention LFS.
+// others are not; without any, or with LFS off, they do not mention LFS.
 func TestLFSOnPages(t *testing.T) {
-	e := newEnv(t, Options{})
+	e := newEnv(t, Options{LFS: true})
 	pages := []string{"/Acme/Widget", "/-/status"}
 	for _, page := range pages {
 		if w := e.get(page); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "LFS") {
@@ -44,6 +44,14 @@ func TestLFSOnPages(t *testing.T) {
 	for _, p := range state.LFSProblems() {
 		if lfsReasons[p] == "" {
 			t.Errorf("no words for %q", p)
+		}
+	}
+
+	// Turned off, nothing is served and nothing waits to be fetched.
+	e.h = e.handler(Options{})
+	for _, page := range pages {
+		if w := e.get(page); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "LFS") {
+			t.Errorf("%s with LFS off: %d, or it mentions LFS", page, w.Code)
 		}
 	}
 }

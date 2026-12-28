@@ -96,7 +96,11 @@ func TestAcceptance_LFSScoped(t *testing.T) {
 	theirs := private.CommitLFS("main", "secret", []byte(secret+" model"))
 	e.syncLFS(1, e.up)
 	e.syncLFS(2, private)
-	cred := e.signIn().mint()
+	user := e.signIn()
+	cred := user.mint()
+	if p := user.get("/Acme/Widget"); !strings.Contains(p.Body, "Git LFS objects stored: 1") {
+		t.Errorf("the summary does not say what is stored:\n%s", p.Body)
+	}
 	unknown := strings.Repeat("0", 64)
 
 	p, out := e.batch("Acme/Widget", "download", cred, mine, theirs, lost, unknown, "../../etc/passwd")

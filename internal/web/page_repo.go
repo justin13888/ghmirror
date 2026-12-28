@@ -37,7 +37,7 @@ func (h *Handler) summary(w http.ResponseWriter, r *http.Request, rc *repoCtx) {
 		h.internal(w, r, "count LFS objects", err)
 		return
 	}
-	view.LFS = newLFSView(objects)
+	view.LFS = h.lfsView(objects)
 	rev, err := rc.repo.DefaultRev(ctx)
 	switch {
 	case errors.Is(err, mirror.ErrEmptyRepo):

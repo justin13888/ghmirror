@@ -24,10 +24,11 @@ type lfsView struct {
 	LastError string
 }
 
-// newLFSView is nil when there is nothing to say: LFS is off, or nothing
-// uses it.
-func newLFSView(sum state.LFSSummary) *lfsView {
-	if !sum.Any() {
+// lfsView is nil when there is nothing to say: nothing uses LFS, or it is
+// off. The state DB then still has what was stored before, but nothing is
+// served or fetched any more.
+func (h *Handler) lfsView(sum state.LFSSummary) *lfsView {
+	if !h.lfs || !sum.Any() {
 		return nil
 	}
 	v := &lfsView{Objects: sum.Objects, Size: humanSize(sum.Bytes), LastError: truncate(sum.LastError, maxErrorShown)}

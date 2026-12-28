@@ -117,7 +117,7 @@ func New(opts Options) (*Server, error) {
 		return nil, err
 	}
 	s.pages, err = web.New(web.Options{
-		PublicURL: opts.PublicURL, State: opts.State, Mirror: opts.Mirror, Status: opts.Status,
+		PublicURL: opts.PublicURL, State: opts.State, Mirror: opts.Mirror, Status: opts.Status, LFS: opts.LFS != nil,
 		Viewer: viewer, Clock: opts.Clock, Logger: s.log, Metrics: s.metrics,
 	})
 	if err != nil {

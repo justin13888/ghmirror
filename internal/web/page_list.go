@@ -146,6 +146,6 @@ func (h *Handler) statusPage(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "count LFS objects", err)
 		return
 	}
-	view.LFS = newLFSView(objects)
+	view.LFS = h.lfsView(objects)
 	h.render(w, r, http.StatusOK, "status", page{Title: "Sync status", Data: view})
 }
