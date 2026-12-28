@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -13,44 +14,45 @@ import (
 // many probes arrive: each probe reports it as failed after the timeout and
 // none starts another evaluation. Probes come every few seconds for the life
 // of the process; one goroutine each would be a leak.
+//
+// The clock is synctest's: it reaches the timeout only once every goroutine
+// is blocked, so the healthy check has always answered by then, however busy
+// the machine is.
 func TestReadinessDoesNotPileUpOnAHungCheck(t *testing.T) {
-	var calls atomic.Int32
-	release := make(chan struct{})
-	r := &Readiness{Timeout: 10 * time.Millisecond}
-	r.Register("hung", func(context.Context) error {
-		calls.Add(1)
-		<-release
-		return nil
-	})
-	r.Register("fine", func(context.Context) error { return nil })
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		hang := make(chan struct{})
+		release := sync.OnceFunc(func() { close(hang) })
+		defer release()
+		r := NewReadiness()
+		r.Register("hung", func(context.Context) error {
+			calls.Add(1)
+			<-hang
+			return nil
+		})
+		r.Register("fine", func(context.Context) error { return nil })
 
-	const probes = 25
-	for range probes {
-		results, ok := r.Check(context.Background())
-		if ok || results[0].OK || results[0].Error != context.DeadlineExceeded.Error() || !results[1].OK {
-			t.Fatalf("Check = %+v, %v", results, ok)
+		const probes = 25
+		for range probes {
+			results, ok := r.Check(context.Background())
+			if ok || results[0].OK || results[0].Error != context.DeadlineExceeded.Error() || !results[1].OK {
+				t.Fatalf("Check = %+v, %v", results, ok)
+			}
 		}
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("the hung check was started %d times for %d probes, want once", got, probes)
-	}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("the hung check was started %d times for %d probes, want once", got, probes)
+		}
 
-	// Once it returns, the next probe evaluates it afresh.
-	close(release)
-	r.Timeout = time.Minute
-	deadline := time.Now().Add(time.Minute)
-	for {
-		results, ok := r.Check(context.Background())
-		if ok {
-			break
-		}
-		if time.Now().After(deadline) {
+		// Once it returns, the next probe evaluates it afresh.
+		release()
+		synctest.Wait()
+		if results, ok := r.Check(context.Background()); !ok {
 			t.Fatalf("still not ready after the check was released: %+v", results)
 		}
-	}
-	if _, ok := r.Check(context.Background()); !ok || calls.Load() < 2 {
-		t.Fatalf("the check was not evaluated again after it returned (ready %v, %d calls)", ok, calls.Load())
-	}
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("the check was started %d times in all, want once more after it returned", got)
+		}
+	})
 }
 
 // Probes that overlap share one evaluation and all get its answer.

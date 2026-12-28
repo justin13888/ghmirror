@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -136,17 +137,25 @@ func TestReadinessFlips(t *testing.T) {
 }
 
 // A check that hangs, even one that ignores its context, fails the probe at
-// the timeout instead of holding it.
+// the timeout instead of holding it. synctest's clock reaches the timeout only
+// once the healthy check has answered, however busy the machine is.
 func TestReadinessCheckTimeout(t *testing.T) {
-	release := make(chan struct{})
-	defer close(release)
-	r := &Readiness{Timeout: 20 * time.Millisecond}
-	r.Register("hung", func(context.Context) error { <-release; return nil })
-	r.Register("fine", func(context.Context) error { return nil })
-	results, ok := r.Check(context.Background())
-	if ok || results[0].OK || results[0].Error != context.DeadlineExceeded.Error() || !results[1].OK {
-		t.Fatalf("Check = %+v, %v", results, ok)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 20 * time.Millisecond
+		release := make(chan struct{})
+		defer close(release)
+		r := &Readiness{Timeout: timeout}
+		r.Register("hung", func(context.Context) error { <-release; return nil })
+		r.Register("fine", func(context.Context) error { return nil })
+		start := time.Now()
+		results, ok := r.Check(context.Background())
+		if ok || results[0].OK || results[0].Error != context.DeadlineExceeded.Error() || !results[1].OK {
+			t.Fatalf("Check = %+v, %v", results, ok)
+		}
+		if took := time.Since(start); took != timeout {
+			t.Fatalf("the probe was held for %v, want the timeout, %v", took, timeout)
+		}
+	})
 	if _, ok := new(Readiness).Check(context.Background()); !ok {
 		t.Fatal("the zero Readiness is not ready")
 	}
