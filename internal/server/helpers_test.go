@@ -79,6 +79,7 @@ func newEnv(t *testing.T) *env {
 	t.Parallel()
 	e := &env{Env: fixture.New(t), t: t, idp: fakeoidc.New(t), logs: &lockedBuffer{}, spans: tracetest.NewInMemoryExporter()}
 	e.idp.SetNow(e.Clock.Now)
+	e.idp.SetClientSecret(fakeoidc.DefaultClientSecret)
 	e.up = e.Add(1, "Acme/Widget")
 	e.first = fixture.CommitFiles(e.up, "main", "first "+secret, map[string]string{"old.txt": secret + " old\n"})
 	e.tip = fixture.CommitFiles(e.up, "main", "second "+secret, map[string]string{
@@ -101,7 +102,7 @@ func newEnv(t *testing.T) *env {
 	e.http = httptest.NewUnstartedServer(nil)
 	publicURL := "http://" + e.http.Listener.Addr().String()
 	e.srv, err = New(Options{
-		PublicURL: publicURL, OIDCIssuer: e.idp.URL, OIDCClientID: e.idp.ClientID, SessionKey: key,
+		PublicURL: publicURL, OIDCIssuer: e.idp.URL, OIDCClientID: e.idp.ClientID, OIDCClientSecret: fakeoidc.DefaultClientSecret, SessionKey: key,
 		State: e.State, Mirror: e.Mirror, Git: e.Git, Clock: e.Clock,
 		Logger: obs.NewLogger(e.logs, slog.LevelDebug), Metrics: e.Metrics, Tracer: e.trace.Tracer(),
 	})

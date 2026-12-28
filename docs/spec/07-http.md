@@ -16,7 +16,8 @@ Pages are `Cache-Control: private, no-store` and accept only GET and HEAD.
 Authentication:
 
 - Browser: OIDC authorization code flow with PKCE against `oidc_issuer`
-  (`/auth/login`, `/auth/callback`, `POST /auth/logout`). State, nonce and the
+  (`/auth/login`, `/auth/callback`, `POST /auth/logout`). ghmirror proves
+  itself there with a client secret or, in strict mode, a client key. State, nonce and the
   PKCE verifier live in a short-lived (10 minutes) signed cookie. The session
   is a signed cookie (`__Host-` prefixed, `Secure`, `HttpOnly`,
   `SameSite=Lax`, 12h) holding subject, display name and expiry; it is
@@ -32,6 +33,22 @@ Authentication:
   per-session CSRF token and, when sent, an `Origin` equal to the public
   URL's. Any user the issuer signs in has the same read-only access; there
   are no roles.
+- Strict mode: a client key instead of a client secret, for providers that
+  enforce the FAPI 2.0 Security Profile.
+  - ghmirror proves itself with `private_key_jwt`: the assertion has the
+    issuer as its only `aud`, a fresh `jti` and a lifetime of one minute.
+  - The sign-in request is pushed (RFC 9126); the browser carries only
+    `client_id` and `request_uri`.
+  - The code exchange and the userinfo request carry DPoP proofs (RFC 9449)
+    of a key made for that sign-in and never stored. A request refused with
+    `use_dpop_nonce` is repeated once. An access token that is not of type
+    `DPoP` ends the sign-in.
+  - The callback, an error included, must name the issuer in `iss` (RFC
+    9207). PKCE with S256 stays, and none of these requests follows a
+    redirect.
+  - Assertions and proofs are signed with EdDSA and an Ed25519 key, nothing
+    else. The provider's metadata must list `private_key_jwt`, EdDSA for
+    both, the pushed request endpoint and the `iss` parameter.
 - Git: HTTP Basic, any username, password = a clone credential minted at
   `/auth/credential` by a signed-in user: `ghm_<payload>.<mac>`, HMAC-SHA256
   with `session.key`, valid 24h, stateless. Missing or bad credentials get
@@ -40,8 +57,12 @@ Authentication:
 - Every token's MAC covers a versioned, purpose-specific prefix, so a
   session, a login-state cookie, a clone credential and a CSRF token can
   never stand in for one another.
-- The service refuses to start without OIDC configuration. The issuer is
-  contacted on the first sign-in (and by `ghmirror check`), not at startup:
+- The service refuses to start without OIDC configuration. With a client
+  secret the issuer is contacted on the first sign-in (and by `ghmirror
+  check`), not at startup. With a client key its metadata is also read at
+  startup, for at most 5 seconds: the service refuses to start when the
+  metadata lacks what strict mode needs, and names what is missing. An
+  issuer that does not answer is logged and checked at the first sign-in, so
   an outage there stops neither mirroring nor signed-in readers.
 - Authentication failures are counted and rate-limited per client address
   (the connection's peer; `X-Forwarded-For` is never read; IPv6 by /64) and
@@ -51,8 +72,8 @@ Authentication:
   every client shares one address. Nor does any failure count gate a
   sign-in: a login-state cookie is free, so such a gate would let anyone who
   can reach the port lock everybody out. The identity provider is protected
-  by a bound instead: at most 4 token exchanges run at once, and further
-  callbacks wait their turn.
+  by a bound instead: at most 4 token exchanges and pushed requests run at
+  once, and further sign-ins wait their turn.
 
 Routes (`{repo}` is `owner/name`, or `owner/name~<id>` to address a repository
 shadowed by another holding the same name; active repositories win a name):

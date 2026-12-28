@@ -149,6 +149,10 @@ type served struct {
 func serve(t *testing.T, data string, extra ...string) *served {
 	t.Helper()
 	gh := fakegithub.New(t, clock.System{})
+	secret := filepath.Join(t.TempDir(), "client-secret")
+	if err := os.WriteFile(secret, []byte("unused"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	p := &served{cmd: exec.Command(build(t)), stdout: &bytes.Buffer{}, exited: make(chan error, 1)} // no subcommand: serve
 	p.cmd.Env = append([]string{
 		"PATH=" + os.Getenv("PATH"),
@@ -158,6 +162,7 @@ func serve(t *testing.T, data string, extra ...string) *served {
 		"GHM_PUBLIC_URL=https://mirror.example.com",
 		"GHM_OIDC_ISSUER=https://id.example.com",
 		"GHM_OIDC_CLIENT_ID=ghmirror",
+		"GHM_OIDC_CLIENT_SECRET_FILE=" + secret,
 		"GHM_DATA_DIR=" + data,
 		"GHM_HTTP_ADDR=127.0.0.1:0",
 		"GHM_OPS_ADDR=127.0.0.1:0",

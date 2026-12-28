@@ -173,7 +173,7 @@ func TestNewRefusesIncompleteOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := Options{
-		PublicURL: "https://mirror.example", OIDCIssuer: "https://idp.example", OIDCClientID: "c", SessionKey: key,
+		PublicURL: "https://mirror.example", OIDCIssuer: "https://idp.example", OIDCClientID: "c", OIDCClientSecret: "s", SessionKey: key,
 		State: e.State, Mirror: e.Mirror, Git: e.Git,
 	}
 	srv, err := New(good)
@@ -184,6 +184,7 @@ func TestNewRefusesIncompleteOptions(t *testing.T) {
 		"no public URL": func(o *Options) { o.PublicURL = "" },
 		"no issuer":     func(o *Options) { o.OIDCIssuer = "" },
 		"no client ID":  func(o *Options) { o.OIDCClientID = "" },
+		"no secret":     func(o *Options) { o.OIDCClientSecret = "" },
 		"no key":        func(o *Options) { o.SessionKey = nil },
 		"no state":      func(o *Options) { o.State = nil },
 		"no mirror":     func(o *Options) { o.Mirror = nil },

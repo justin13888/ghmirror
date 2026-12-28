@@ -126,7 +126,7 @@ func TestVolumeClaimTemplateIsStable(t *testing.T) {
 }
 
 func TestMissingRequiredValuesFail(t *testing.T) {
-	required := []string{"publicUrl", "github.appId", "github.privateKey.existingSecret", "oidc.issuer", "oidc.clientId"}
+	required := []string{"publicUrl", "github.appId", "github.privateKey.existingSecret", "oidc.issuer", "oidc.clientId", "oidc.clientSecret.existingSecret"}
 	out, err := helmTemplate()
 	if err == nil {
 		t.Fatal("the chart renders without any value")
@@ -153,6 +153,47 @@ func TestMissingRequiredValuesFail(t *testing.T) {
 	}
 	if out, err := helmTemplate("--values", minimal, "--set", "unknownValue=1"); err == nil {
 		t.Errorf("an unknown value was accepted:\n%s", out)
+	}
+}
+
+// The pod gets the client secret or the client key, and never both.
+func TestExactlyOneOIDCClientProof(t *testing.T) {
+	const key = "oidc.clientKey.existingSecret=ghmirror-oidc-key"
+	if out, err := helmTemplate("--values", minimal, "--set", key); err == nil || !strings.Contains(out, "set only one of") {
+		t.Errorf("a secret and a key were accepted: err = %v\n%s", err, out)
+	}
+	for name, tt := range map[string]struct {
+		args                          []string
+		variable, file, secret, other string
+	}{
+		"secret": {nil, "GHM_OIDC_CLIENT_SECRET_FILE", "client-secret", "ghmirror-oidc", "GHM_OIDC_CLIENT_KEY_FILE"},
+		"key": {
+			[]string{"--set", "oidc.clientSecret.existingSecret=", "--set", key},
+			"GHM_OIDC_CLIENT_KEY_FILE", "client-key.pem", "ghmirror-oidc-key", "GHM_OIDC_CLIENT_SECRET_FILE",
+		},
+	} {
+		pod := at(only(t, render(t, append([]string{"--values", minimal}, tt.args...)...), "StatefulSet"), "spec", "template", "spec")
+		containers, _ := at(pod, "containers").([]any)
+		env := map[any]any{}
+		vars, _ := at(containers[0], "env").([]any)
+		for _, v := range vars {
+			env[at(v, "name")] = at(v, "value")
+		}
+		if env[tt.variable] != "/etc/ghmirror/oidc/"+tt.file || env[tt.other] != nil {
+			t.Errorf("%s: %s = %v, %s = %v", name, tt.variable, env[tt.variable], tt.other, env[tt.other])
+		}
+		volumes, _ := at(pod, "volumes").([]any)
+		found := false
+		for _, v := range volumes {
+			if at(v, "name") != "oidc-client" {
+				continue
+			}
+			items, _ := at(v, "secret", "items").([]any)
+			found = at(v, "secret", "secretName") == tt.secret && len(items) == 1 && at(items[0], "path") == tt.file
+		}
+		if !found {
+			t.Errorf("%s: no volume with %s from the Secret %s: %v", name, tt.file, tt.secret, volumes)
+		}
 	}
 }
 

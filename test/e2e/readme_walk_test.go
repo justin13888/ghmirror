@@ -103,6 +103,8 @@ func newWalk(t *testing.T) *walk {
 	for _, name := range []string{"compose.yaml", ".env.example"} {
 		w.copyFile(filepath.Join(repoRoot, name), filepath.Join(w.dir, name))
 	}
+	// "Save the client secret it shows in a file."
+	w.copyFile(w.idp.ClientSecretFile(t), filepath.Join(w.dir, "oidc-client-secret"))
 	browser, err := signin.NewClient(nil)
 	if err != nil {
 		t.Fatal(err)

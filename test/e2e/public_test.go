@@ -95,7 +95,7 @@ func TestSignInCloneAndRecoverThroughTheBinary(t *testing.T) {
 	p := serve(t, t.TempDir(),
 		"GHM_APP_KEY_FILE="+gh.KeyFile(true), "GHM_GITHUB_API_URL="+gh.URL, "GHM_GITHUB_URL="+up.URL,
 		"GHM_PUBLIC_URL="+base, "GHM_POLL_INTERVAL=1s",
-		"GHM_OIDC_ISSUER="+idp.URL, "GHM_OIDC_CLIENT_ID="+idp.ClientID)
+		"GHM_OIDC_ISSUER="+idp.URL, "GHM_OIDC_CLIENT_ID="+idp.ClientID, "GHM_OIDC_CLIENT_SECRET_FILE="+idp.ClientSecretFile(t))
 	if p.public == "" {
 		t.Fatalf("the public listener's address is not logged:\n%s", p.logs.String())
 	}

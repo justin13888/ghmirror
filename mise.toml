@@ -79,6 +79,10 @@ run = "go test -tags e2e -race -count=1 ./test/e2e/"
 description = "End-to-end: OIDC sign-in of the real binary against a real Dex in a container (needs podman or docker)"
 run = "go test -tags e2e_dex -count=1 -v ./test/e2e/dex/"
 
+[tasks."e2e:symbolon"]
+description = "End-to-end: OIDC sign-in with a client key (FAPI 2.0) against a real symbolon in a container (needs podman or docker)"
+run = "go test -tags e2e_symbolon -count=1 -v ./test/e2e/symbolon/"
+
 [tasks."e2e:k8s"]
 description = "End-to-end: image, chart and Flux on a throwaway k3d cluster (needs docker, or podman's docker socket)"
 run = "scripts/e2e-k8s.sh"

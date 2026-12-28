@@ -25,17 +25,19 @@ import (
 	"github.com/justin13888/ghmirror/internal/web"
 )
 
-// Options configures the public interface. PublicURL, the OIDC issuer and
-// client ID, SessionKey, State, Mirror and Git are required: there is no
+// Options configures the public interface. PublicURL, the OIDC issuer, client
+// ID and its secret or key, SessionKey, State, Mirror and Git are required: there is no
 // way to build a server that serves without authentication.
 type Options struct {
 	// PublicURL is the external base URL (GHM_PUBLIC_URL).
 	PublicURL string
 	// OIDCIssuer and OIDCClientID identify the identity provider and this
-	// service to it. OIDCClientSecret is empty for a public PKCE client.
+	// service to it, and exactly one of OIDCClientSecret and OIDCClientKey
+	// proves it. The key is for providers that enforce FAPI 2.0.
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
+	OIDCClientKey    *auth.ClientKey
 	// SessionKey signs sessions and clone credentials
 	// (datadir.Layout.SessionKey).
 	SessionKey []byte
@@ -93,7 +95,7 @@ func New(opts Options) (*Server, error) {
 	var err error
 	s.auth, err = auth.New(auth.Options{
 		PublicURL: opts.PublicURL, Issuer: opts.OIDCIssuer, ClientID: opts.OIDCClientID,
-		ClientSecret: opts.OIDCClientSecret, Key: opts.SessionKey, Clock: opts.Clock,
+		ClientSecret: opts.OIDCClientSecret, ClientKey: opts.OIDCClientKey, Key: opts.SessionKey, Clock: opts.Clock,
 		Logger: s.log, Metrics: s.metrics, HTTPClient: opts.OIDCHTTPClient,
 	})
 	if err != nil {

@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"io"
 	"log/slog"
 	"net/http"
@@ -57,14 +58,16 @@ func newEnv(t *testing.T, publicURL string, mutate ...func(*Options)) *env {
 	t.Helper()
 	e := &env{t: t, idp: fakeoidc.New(t), clock: clock.NewFake(t0), metrics: obs.NewMetrics(), logs: &lockedBuffer{}}
 	e.idp.SetNow(e.clock.Now)
+	e.idp.SetClientSecret(fakeoidc.DefaultClientSecret)
 	opts := Options{
-		PublicURL: publicURL,
-		Issuer:    e.idp.URL,
-		ClientID:  e.idp.ClientID,
-		Key:       testKey(),
-		Clock:     e.clock,
-		Logger:    obs.NewLogger(e.logs, slog.LevelDebug),
-		Metrics:   e.metrics,
+		PublicURL:    publicURL,
+		Issuer:       e.idp.URL,
+		ClientID:     e.idp.ClientID,
+		ClientSecret: fakeoidc.DefaultClientSecret,
+		Key:          testKey(),
+		Clock:        e.clock,
+		Logger:       obs.NewLogger(e.logs, slog.LevelDebug),
+		Metrics:      e.metrics,
 	}
 	for _, m := range mutate {
 		m(&opts)
@@ -94,6 +97,19 @@ func newEnv(t *testing.T, publicURL string, mutate ...func(*Options)) *env {
 			page.ServeHTTP(w, r)
 		}
 	})
+	return e
+}
+
+// newStrictEnv is newEnv with a client key, at a provider that enforces
+// FAPI 2.0.
+func newStrictEnv(t *testing.T, publicURL string) *env {
+	t.Helper()
+	key, err := newSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, publicURL, func(o *Options) { o.ClientSecret, o.ClientKey = "", &ClientKey{key} })
+	e.idp.RequireClientKey(key.private.Public().(ed25519.PublicKey))
 	return e
 }
 

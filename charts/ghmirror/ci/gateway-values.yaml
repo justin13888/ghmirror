@@ -1,4 +1,4 @@
-# Exposed through the Gateway API.
+# Exposed through the Gateway API, with an OIDC client key.
 publicUrl: https://mirror.example.com
 github:
   appId: "123456"
@@ -7,6 +7,8 @@ github:
 oidc:
   issuer: https://id.example.com
   clientId: ghmirror
+  clientKey:
+    existingSecret: ghmirror-oidc
 httpRoute:
   enabled: true
   parentRefs:
