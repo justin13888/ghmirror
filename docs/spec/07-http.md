@@ -106,6 +106,8 @@ shadowed by another holding the same name; active repositories win a name):
 |---|---|
 | `/` | Repository list: search (`?q=`), status, last sync, last error, size |
 | `/-/status` | Sync health: last cycle, paused state, failing repositories |
+| `/-/storage` | Volume, Git LFS budget, treemap, growth, organisations and largest repositories |
+| `/-/storage/{org}` | One owner's growth, and its repositories by size |
 | `/{repo}` | Summary: README (markdown rendered, raw HTML disabled), clone URL |
 | `/{repo}/-/tree/{rev}/{path}` | Directory listing |
 | `/{repo}/-/blob/{rev}/{path}` | File with syntax highlighting (size-capped) |
@@ -115,6 +117,7 @@ shadowed by another holding the same name; active repositories win a name):
 | `/{repo}/-/refs` | Branches and tags |
 | `/{repo}/-/history` | Snapshot timeline with change lines and archive refs |
 | `/{repo}/-/snapshot/{unix-ts}` | Ref map at a snapshot, linking into tree/commits |
+| `/{repo}/-/storage` | Live and retained history, growth, and what each snapshot holds and when it is freed |
 | `/{repo}/-/bundle?at={RFC3339}` | Bundle download of the ref map at that time |
 | `/{repo}.git/info/refs?service=git-upload-pack` | Smart HTTP advertisement |
 | `/{repo}.git/git-upload-pack` | Smart HTTP upload-pack (`Git-Protocol` forwarded) |
@@ -156,6 +159,17 @@ the next gets `503` with `Retry-After`, and one that stops reading is ended as
 above. Errors are LFS API error documents. Only with `GHM_LFS` on do the status
 page and a repository's summary say what is stored, and what is missing and
 why.
+
+The storage pages show what the state DB holds (section 6) and measure
+nothing, so a read-only process shows the same. Their charts are SVG drawn into
+the page, styled by the stylesheet alone; each has a name, and a table with the
+same figures. Sizes are of what is on disk. A repository shows the LFS
+objects it references and which part of them others reference too; a total
+counts each stored object once, so organisations can add up to more than the
+whole. What has not been measured is said to be so and not shown as zero.
+Tables have pages of 50 rows, the treemap shows the 12 largest organisations
+and of them those of the 60 largest repositories, and a chart over time at
+most 60 days, evenly spread: a page's size does not grow with the mirror.
 
 The route table is data (`server.Routes`): every route template with the
 authentication it is served behind, by which the server dispatches. A
