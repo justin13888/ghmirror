@@ -116,6 +116,35 @@ func TestSyncRefreshesCredentials(t *testing.T) {
 	}
 }
 
+// Another repository finishes fetching an object after this one found it to be
+// missing and before its turn to download comes.
+func TestSyncAdoptsWhatAnotherFetched(t *testing.T) {
+	e := newEnv(t)
+	oid := e.up.CommitLFS("main", "model", []byte("model"))
+	e.Sync(1, e.up)
+	remote, asked := e.remote(), 0
+	credentials := remote.Credentials
+	// Asked for between the two.
+	remote.Credentials = func(ctx context.Context, stale *gitx.Credentials) (*gitx.Credentials, error) {
+		asked++
+		staged, err := e.dir.Stage(ctx, object("model"), strings.NewReader("model"))
+		if err != nil {
+			return nil, err
+		}
+		defer staged.Discard()
+		if err := staged.Commit(); err != nil {
+			return nil, err
+		}
+		return credentials(ctx, stale)
+	}
+	if err := e.m.Sync(ctx, 1, remote); err != nil || asked != 1 || !e.stored("model") {
+		t.Fatalf("%v, credentials asked for %d times, stored %v", err, asked, e.stored("model"))
+	}
+	if n := e.Upstream.LFSDownloads(oid); n != 0 {
+		t.Errorf("downloaded %d times though it was stored", n)
+	}
+}
+
 func TestSyncCanceled(t *testing.T) {
 	e := newEnv(t)
 	oid := e.up.CommitLFS("main", "model", []byte("model"))

@@ -214,6 +214,11 @@ func (j *job) object(ctx context.Context, ref state.LFSRef, answers map[string]B
 		return nil
 	}
 	defer j.m.release(ref.OID)
+	// Another repository may have finished fetching it since it was found to
+	// be missing.
+	if have, err := j.m.adopt(ctx, ref.LFSObject); err != nil || have {
+		return err
+	}
 	err := j.m.transfer(ctx, j.remote.URL, ref.LFSObject, answers[ref.OID])
 	outcome := "ok"
 	switch {

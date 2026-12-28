@@ -51,15 +51,15 @@ write access, multiple active replicas, SSH.
 | `internal/obs` | Logger, metric registry, tracer setup, ops server |
 | `internal/clock` | The injected clock and its test double |
 | `internal/datadir` | Data directory layout, session key, single-writer lock |
-| `internal/state` | SQLite store and migrations |
+| `internal/state` | SQLite store and migrations, storage totals and daily samples |
 | `internal/gitx` | Running git: environment, askpass, process groups, caps |
-| `internal/mirror` | One repository: init, sync apply, snapshot log, read queries, maintenance, recovery |
+| `internal/mirror` | One repository: init, sync apply, snapshot log, read queries, measuring what it holds, maintenance, recovery |
 | `internal/github` | App JWT, token cache, installation and repository listing, rate limits |
-| `internal/sched` | Discovery, filters, worker pool, backoff, orphaning |
+| `internal/sched` | Discovery, filters, worker pool, backoff, orphaning, when storage is measured |
 | `internal/lfs` | Git LFS objects: finding pointers, fetching, storage, removal, lookup for readers |
 | `internal/retention` | Disk guard and the retention pass |
 | `internal/auth` | OIDC, sessions, clone credentials |
-| `internal/web` | HTML handlers and templates |
+| `internal/web` | HTML handlers, templates and charts |
 | `internal/githttp` | Smart HTTP upload-pack and the download half of the Git LFS API |
 | `internal/server` | The public handler: routing between auth, web and githttp, request logging, spans and metrics, listener settings |
 | `internal/cli` | Subcommands and `serve` wiring |

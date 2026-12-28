@@ -38,6 +38,14 @@ type SyncMetrics struct {
 	// RemovedRepoBytes counts the disk bytes those removals freed
 	// (retention).
 	RemovedRepoBytes prometheus.Counter
+	// StorageGit and StorageLFS are what the mirrors take on disk by kind,
+	// as last measured (sched).
+	StorageGit *prometheus.GaugeVec
+	StorageLFS *prometheus.GaugeVec
+	// StorageMeasurements counts measurements of a repository by outcome,
+	// and StorageUnmeasured is the number that wait for their first (sched).
+	StorageMeasurements *prometheus.CounterVec
+	StorageUnmeasured   prometheus.Gauge
 }
 
 func (m *Metrics) registerSync() {
@@ -73,6 +81,14 @@ func (m *Metrics) registerSync() {
 		"Repositories removed because they were orphaned or skipped for longer than the retention window.")
 	m.RemovedRepoBytes = m.counter("ghmirror_retention_removed_repo_bytes_total",
 		"Disk bytes freed by removing repositories past the retention window.")
+	m.StorageGit = m.gaugeVec("ghmirror_storage_git_bytes",
+		"Disk bytes of the mirrored repositories by kind: live history, retained (only archived history reaches it) and other (indexes, snapshot logs, objects not yet cleaned up).", "kind")
+	m.StorageLFS = m.gaugeVec("ghmirror_storage_lfs_bytes",
+		"Bytes of the stored Git LFS objects by kind: live, and retained (only archived history references them). Each object counts once.", "kind")
+	m.StorageMeasurements = m.counterVec("ghmirror_storage_measurements_total",
+		"Measurements of what a repository takes on disk by outcome (ok, error).", "outcome")
+	m.StorageUnmeasured = m.gauge("ghmirror_storage_unmeasured_repos",
+		"Mirrored repositories whose disk usage has not been measured yet; the storage metrics leave them out.")
 }
 
 func (m *Metrics) gaugeVec(name, help string, labels ...string) *prometheus.GaugeVec {

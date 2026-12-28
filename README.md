@@ -12,6 +12,8 @@ behind your own sign-in.
 - A read-only web browser and `git clone` over HTTPS, behind your OIDC
   provider. Nothing to install on clients.
 - One container, one volume, SQLite inside it. No other service.
+- Storage pages: what each organisation, repository and snapshot takes, and
+  when retention frees it.
 - Prometheus metrics, OpenTelemetry traces and ready-made alerts.
 
 Setup is five steps: create a GitHub App, install it, create an OIDC client,

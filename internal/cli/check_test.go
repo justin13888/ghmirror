@@ -81,7 +81,7 @@ func TestCheckPasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ = runMain(t, checkEnviron(t, dir), "check")
-	if status, detail := reportLine(t, out, "state db"); code != ExitOK || status != "ok" || detail != "schema version 2, 1 repositories (0 ok, 0 failing)" {
+	if status, detail := reportLine(t, out, "state db"); code != ExitOK || status != "ok" || detail != "schema version 3, 1 repositories (0 ok, 0 failing)" {
 		t.Errorf("state db with a live writer: exit %d, %s %q", code, status, detail)
 	}
 	if _, detail := reportLine(t, out, "data dir"); !strings.HasSuffix(detail, "minimum 10%") {

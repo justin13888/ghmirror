@@ -67,6 +67,8 @@ type Options struct {
 	// LFS mirrors the LFS objects of a repository after its sync; nil when
 	// that is off.
 	LFS *lfs.Mirror
+	// Storage is what the storage pages show next to what is measured.
+	Storage StorageOptions
 	// Filter decides which listed repositories are mirrored.
 	Filter Filter
 	// PollInterval is the time between cycles (config.PollInterval).
@@ -97,6 +99,7 @@ type Scheduler struct {
 	guard   *retention.Guard
 	pass    *retention.Pass
 	lfs     *lfs.Mirror
+	storage StorageOptions
 	filter  Filter
 	poll    time.Duration
 	pingURL string
@@ -115,6 +118,10 @@ type Scheduler struct {
 	// fetched. They have their own: one large object must not keep other
 	// repositories from being synced.
 	lfsSem chan struct{}
+	// usageSem holds the one measurement of a repository that may run.
+	usageSem chan struct{}
+	// summarising is held while the measurements are summed up.
+	summarising sync.Mutex
 	// jobs counts everything running in the background.
 	jobs sync.WaitGroup
 
@@ -127,6 +134,16 @@ type Scheduler struct {
 	// lfsInflight holds the repositories whose LFS objects are being, or
 	// wait to be, fetched.
 	lfsInflight map[int64]bool
+	// usage is what is known of each repository's measurement, measuring
+	// holds the ones waiting for one or being measured.
+	usage     map[int64]*repoUsage
+	measuring map[int64]bool
+	// usageChanged is true when a measurement is not in the sums yet,
+	// usageDay the day of the last sample. pruneOwed is true when old
+	// samples were left then, because the clock was not to be trusted.
+	usageChanged bool
+	usageDay     string
+	pruneOwed    bool
 	// maintained is when each repository was last maintained.
 	maintained map[int64]time.Time
 	// retaining is true while a retention pass runs in the background.
@@ -151,10 +168,14 @@ func New(opts Options) (*Scheduler, error) {
 		http: opts.HTTP, clock: opts.Clock, rand: opts.Rand, wait: opts.Wait,
 		log: opts.Logger, metrics: opts.Metrics, tracer: opts.Tracer,
 		lfs:         opts.LFS,
+		storage:     opts.Storage,
 		sem:         make(chan struct{}, opts.Workers),
 		lfsSem:      make(chan struct{}, opts.Workers),
 		inflight:    map[int64]bool{},
 		lfsInflight: map[int64]bool{},
+		usageSem:    make(chan struct{}, 1),
+		usage:       map[int64]*repoUsage{},
+		measuring:   map[int64]bool{},
 		maintained:  map[int64]time.Time{},
 	}
 	if s.http == nil {
@@ -208,7 +229,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}
 	for ctx.Err() == nil {
 		cctx, c := s.begin(ctx)
-		s.jobs.Go(func() { s.finish(cctx, c) })
+		s.jobs.Go(func() { s.conclude(cctx, c) })
 		// The interval is measured from the start of the cycle; a slow
 		// discovery shortens the wait but never removes it.
 		rest := max(s.poll-s.clock.Now().Sub(c.start), time.Second)
@@ -221,11 +242,19 @@ func (s *Scheduler) Run(ctx context.Context) error {
 }
 
 // Cycle runs one cycle and waits for everything it started: discovery, the
-// syncs it dispatched, their LFS objects and a retention pass if one was due.
+// syncs it dispatched, their LFS objects, a retention pass if one was due, and
+// measuring what changed.
 func (s *Scheduler) Cycle(ctx context.Context) CycleResult {
 	cctx, c := s.begin(ctx)
-	res := s.finish(cctx, c)
-	c.lfs.Wait()
+	return s.conclude(cctx, c)
+}
+
+// conclude finishes a cycle, waits for what follows it and sums up the
+// storage used.
+func (s *Scheduler) conclude(ctx context.Context, c *cycle) CycleResult {
+	res := s.finish(ctx, c)
+	c.after.Wait()
+	s.summarise(ctx, c)
 	return res
 }
 

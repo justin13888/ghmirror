@@ -36,6 +36,9 @@ func examples(e *env) map[string][]example {
 
 		"/":                            get("/", "/?q=widget"),
 		"/-/status":                    get("/-/status"),
+		"/-/storage":                   get("/-/storage", "/-/storage?page=2"),
+		"/-/storage/{org}":             get("/-/storage/Acme"),
+		"/{repo}/-/storage":            get("/Acme/Widget/-/storage"),
 		"/{repo}":                      get("/Acme/Widget", "/Acme/Widget~1"),
 		"/{repo}/-/tree/{rev}/{path}":  get("/Acme/Widget/-/tree/main/src", "/Acme/Widget/-/tree/"+e.tip),
 		"/{repo}/-/blob/{rev}/{path}":  get("/Acme/Widget/-/blob/main/src/main.go"),

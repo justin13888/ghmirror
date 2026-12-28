@@ -1,5 +1,5 @@
 // Package web is the server-rendered HTML browser of the mirrors: the
-// repository list, the sync status, and each repository's files, history,
+// repository list, the sync status, the storage used, and each repository's files, history,
 // refs and snapshot timeline (docs/spec.md section 7). It only reads.
 //
 // The handler does not authenticate; the server wraps it in the session
@@ -184,6 +184,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.list(w, r)
 	case KindStatus:
 		h.statusPage(w, r)
+	case KindStorage:
+		h.storage(w, r)
+	case KindStorageOrg:
+		h.storageOrg(w, r, route.Org)
 	case KindNotFound:
 		h.notFound(w, r)
 	default:
@@ -248,6 +252,8 @@ func (h *Handler) repoRoute(w http.ResponseWriter, r *http.Request, route Route)
 		h.snapshot(w, r, rc, route.Rest)
 	case KindBundle:
 		h.bundle(w, r, rc)
+	case KindStorageRepo:
+		h.storageRepo(w, r, rc)
 	default:
 		h.notFound(w, r)
 	}
