@@ -18,3 +18,23 @@ spec:
     requests:
       storage: {{ .Values.persistence.size | quote }}
 {{- end }}
+{{- if and (include "ghmirror.lfsVolume" .) (not .Values.lfs.persistence.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "ghmirror.lfsPvcName" . }}
+  labels:
+    {{- include "ghmirror.labels" . | nindent 4 }}
+  annotations:
+    # As above; nor must turning LFS off.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.lfs.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.lfs.persistence.size | quote }}
+{{- end }}

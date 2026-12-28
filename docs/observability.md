@@ -136,6 +136,12 @@ severities. The expressions assume the scrape job is called `ghmirror`.
 | `GhmirrorGitBeingKilled` | warning | `increase(ghmirror_recovery_removed_files_total{kind=~"lock\|tmp"}[1h]) > 0` | Git children died mid-operation (OOM kill, node eviction, timeout). Nothing is lost; find out what kills them. |
 | `GhmirrorMaintenanceFailing` | warning | `increase(ghmirror_maintenance_runs_total{outcome="error"}[1d]) > 0` | Repositories are not being repacked; disk use and clone times grow. |
 | `GhmirrorRetentionFailing` | warning | `increase(ghmirror_retention_passes_total{outcome="error"}[2d]) > 0` | Some repository could not be expired; superseded history is kept longer than `GHM_RETENTION`. |
+| `GhmirrorLfsObjectsMissing` | warning | `sum by (reason) (ghmirror_lfs_missing_objects{reason=~"budget\|disk\|error"}) > 0` for 2h | Git LFS objects are referenced and not mirrored. `budget`: raise `GHM_LFS_MAX_TOTAL`. `disk`: below `GHM_LFS_MIN_FREE`, grow the volume. `error`: GitHub does not deliver them; the repository's page has the last error. Objects over `GHM_LFS_MAX_OBJECT` do not count. |
+| `GhmirrorLfsScansFailing` | warning | `increase(ghmirror_lfs_scans_total{outcome="error"}[1d]) > 0` | A repository cannot be searched for LFS pointers: its new objects are not mirrored, and retention removes no object of any repository. |
+| `GhmirrorLfsVolumeNearlyFull` | warning | `kubelet_volume_stats_used_bytes{persistentvolumeclaim="ghmirror-lfs"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim="ghmirror-lfs"} > 0.8` for 15m | Grow the volume (`lfs.persistence.size`) before new objects have to wait. |
+
+The `GhmirrorLfs` rules are installed with `lfs.enabled`, the last one with
+`lfs.persistence.enabled` too.
 
 ## Traces
 

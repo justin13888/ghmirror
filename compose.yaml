@@ -40,6 +40,9 @@ services:
       - ./secrets/app.pem:/run/secrets/github-app-key:ro,Z
       - ./secrets/oidc-client-secret:/run/secrets/oidc-client-secret:ro,Z
       # - ./secrets/oidc-client-key.pem:/run/secrets/oidc-client-key:ro,Z
+      # Git LFS objects on another disk: set GHM_LFS_DIR=/lfs in .env and mount
+      # a directory that UID 65532 can write to.
+      # - /mnt/lfs:/lfs:Z
     read_only: true
     tmpfs:
       - /tmp

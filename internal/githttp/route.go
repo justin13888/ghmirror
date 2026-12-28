@@ -62,8 +62,8 @@ func (r Route) Template() string {
 }
 
 // Match classifies a request. Only upload-pack's two endpoints and the two
-// for downloading LFS objects are served; any other service a git client can name, and every dumb-protocol file,
-// is KindForbidden.
+// for downloading LFS objects are served; any other service a git client can
+// name, and every dumb-protocol file, is KindForbidden.
 func Match(r *http.Request) Route {
 	repo, endpoint, ok := ParsePath(r.URL.Path)
 	if !ok {

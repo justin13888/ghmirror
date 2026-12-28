@@ -65,6 +65,16 @@ the StatefulSet of chart 0.1.0 made, so that an upgrade can keep that one.
 {{- default (printf "data-%s-0" (include "ghmirror.fullname" .)) .Values.persistence.existingClaim }}
 {{- end }}
 
+{{/* Not empty when the Git LFS objects have a volume of their own. */}}
+{{- define "ghmirror.lfsVolume" -}}
+{{- if and .Values.lfs.enabled .Values.lfs.persistence.enabled }}true{{ end }}
+{{- end }}
+
+{{/* Name of the PersistentVolumeClaim of that volume. */}}
+{{- define "ghmirror.lfsPvcName" -}}
+{{- default (printf "%s-lfs" (include "ghmirror.fullname" .)) .Values.lfs.persistence.existingClaim }}
+{{- end }}
+
 {{/*
 Refuse, before anything is applied, to upgrade an installation of chart 0.1.0
 that was not migrated. Its StatefulSet cannot be changed in place. Its claim

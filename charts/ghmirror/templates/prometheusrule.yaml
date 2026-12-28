@@ -101,4 +101,20 @@ spec:
         {{- include "ghmirror.alert" (list . "GhmirrorRetentionFailing" "warning" ""
           (printf "increase(ghmirror_retention_passes_total{%s,outcome=\"error\"}[2d]) > 0" $job)
           "Some repository could not be expired; superseded history is kept longer than the retention setting.") | nindent 8 }}
+    {{- if .Values.lfs.enabled }}
+    - name: ghmirror.lfs
+      rules:
+        {{- include "ghmirror.alert" (list . "GhmirrorLfsObjectsMissing" "warning" "2h"
+          (printf "sum by (reason) (ghmirror_lfs_missing_objects{%s,reason=~\"budget|disk|error\"}) > 0" $job)
+          "Git LFS objects are referenced and not mirrored. budget: raise lfs.maxTotal. disk: below the free-space minimum, grow the volume. error: GitHub does not deliver them, the repository's page has the last error.") | nindent 8 }}
+        {{- include "ghmirror.alert" (list . "GhmirrorLfsScansFailing" "warning" ""
+          (printf "increase(ghmirror_lfs_scans_total{%s,outcome=\"error\"}[1d]) > 0" $job)
+          "A repository cannot be searched for Git LFS pointers: its new objects are not mirrored and retention removes no object of any repository.") | nindent 8 }}
+        {{- if include "ghmirror.lfsVolume" . }}
+        {{- $lfsPvc := printf "namespace=%q,persistentvolumeclaim=%q" .Release.Namespace (include "ghmirror.lfsPvcName" .) }}
+        {{- include "ghmirror.alert" (list . "GhmirrorLfsVolumeNearlyFull" "warning" "15m"
+          (printf "kubelet_volume_stats_used_bytes{%s} / kubelet_volume_stats_capacity_bytes{%s} > 0.8" $lfsPvc $lfsPvc)
+          "Grow the volume of the Git LFS objects before new ones have to wait.") | nindent 8 }}
+        {{- end }}
+    {{- end }}
 {{- end }}

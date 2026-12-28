@@ -288,6 +288,7 @@ Under `values` of the HelmRelease. Everything else has a comment in
 | `persistence.size` | `50Gi` | Size of the volume |
 | `persistence.storageClass` | cluster default | StorageClass of the volume |
 | `persistence.existingClaim` | none | Use this claim instead of one the chart makes |
+| `lfs.enabled` | `false` | Mirror [Git LFS objects](#git-lfs) too |
 | `otlp.endpoint` | none | Send traces here (OTLP/HTTP), e.g. `http://otel-collector:4318` |
 
 ```yaml
@@ -313,6 +314,21 @@ With compose the same settings are `GHM_*` variables in `.env`;
 - Back up by snapshotting the volume (claim `data-ghmirror-0`; with compose
   the volume `ghmirror_data`). Nothing else holds state. Uninstalling the
   chart keeps the claim.
+
+### Git LFS
+
+Without `lfs.enabled` (compose: `GHM_LFS`) a clone gets the LFS pointer files
+only. With it, ghmirror mirrors every LFS object that current or kept history
+references, and `git clone` with git-lfs installed gets the files, with the
+same password.
+
+- The objects go on the same volume, or with `lfs.persistence.enabled` on one
+  of their own, of `lfs.persistence.size`. Decide before you turn LFS on.
+- `lfs.maxObject` and `lfs.maxTotal` limit one object and all together. What is
+  over a limit, or would take the volume below `lfs.minFree`, waits; nothing
+  is removed to make room. The repository's page says what is missing and why.
+- An object is removed when `retention` has removed the last history that
+  references it.
 
 ### Upgrading from 0.1.0
 
@@ -343,8 +359,7 @@ metric and alert, and what to do about each.
 ## Limits
 
 - Git data only. Not mirrored: [wikis](https://github.com/justin13888/ghmirror/issues/14),
-  [LFS objects](https://github.com/justin13888/ghmirror/issues/15) (clones get
-  the pointer files), [issues, pull requests and releases](https://github.com/justin13888/ghmirror/issues/17).
+  [issues, pull requests and releases](https://github.com/justin13888/ghmirror/issues/17).
 - GitHub only: [no other hosts](https://github.com/justin13888/ghmirror/issues/16).
 - One replica. The chart enforces it; a second would only serve read-only.
 - The volume must be block storage with working file locks, not NFS.

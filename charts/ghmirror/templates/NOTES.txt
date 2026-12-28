@@ -20,6 +20,9 @@ The mirrors are on PersistentVolumeClaim {{ include "ghmirror.pvcName" . }}, whi
 {{- else }}
   Raise persistence.size to grow it, if its StorageClass allows expansion.
 {{- end }}
+{{- if include "ghmirror.lfsVolume" . }}
+Git LFS objects are on PersistentVolumeClaim {{ include "ghmirror.lfsPvcName" . }}, which is kept as well.
+{{- end }}
 
 Metrics, health and readiness are on Service {{ include "ghmirror.opsServiceName" . }}:9090
 (/metrics, /healthz, /readyz; unauthenticated, cluster-internal):

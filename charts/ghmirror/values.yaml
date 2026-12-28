@@ -55,6 +55,36 @@ retention: ""
 # -- Syncing pauses below this much free space on the volume: a percentage or
 # a size such as `5GiB` (binary default `10%`).
 minFree: ""
+
+# Git LFS objects: the files behind the pointers that a clone holds.
+lfs:
+  # -- Mirror them and serve them to git-lfs clients. A mirror that had this on
+  # keeps what it has when it is turned off.
+  enabled: false
+  # -- An object larger than this is not mirrored, such as `2GiB`. Empty: no
+  # limit.
+  maxObject: ""
+  # -- Objects wait once all of them together would take more than this; none
+  # is removed to make room. Empty: no limit.
+  maxTotal: ""
+  # -- Objects wait below this much free space on their volume: a percentage
+  # or a size. Empty: the value of `minFree`.
+  minFree: ""
+  # By default the objects are on the data volume.
+  persistence:
+    # -- Put them on a volume of their own. Decide before the first objects
+    # are there: they are not moved when this changes, only fetched again as
+    # far as GitHub still has them.
+    enabled: false
+    # -- Size of that volume. Raise it to grow the volume, if its StorageClass
+    # allows expansion.
+    size: 100Gi
+    # -- StorageClass of that volume. Empty: the cluster default.
+    storageClass: ""
+    # -- Name of an existing PersistentVolumeClaim to use instead of one the
+    # chart makes.
+    existingClaim: ""
+
 # -- debug, info, warn or error (binary default `info`).
 logLevel: ""
 # -- URL requested after every completed sync cycle (a dead man's switch).

@@ -1,8 +1,9 @@
 // Package githttp serves git's smart HTTP protocol for clone and fetch and
 // the download half of the Git LFS API, and nothing else: the two upload-pack
 // endpoints run `git upload-pack` on a mirror, the two LFS endpoints name and
-// send the objects a repository references, every other service and every dumb-protocol path is refused with
-// one fixed answer. There is no code here that could accept a push.
+// send the objects a repository references, every other service and every
+// dumb-protocol path is refused with one fixed answer. There is no code here
+// that could accept a push.
 //
 // The handler does not authenticate; the server wraps it in the clone
 // credential check.

@@ -104,6 +104,10 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if include "ghmirror.lfsVolume" . }}
+            - name: lfs
+              mountPath: /lfs
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             - name: github-app-key
@@ -118,6 +122,11 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "ghmirror.pvcName" . }}
+        {{- if include "ghmirror.lfsVolume" . }}
+        - name: lfs
+          persistentVolumeClaim:
+            claimName: {{ include "ghmirror.lfsPvcName" . }}
+        {{- end }}
         - name: tmp
           emptyDir: {}
         - name: github-app-key
