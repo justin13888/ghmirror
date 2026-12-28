@@ -21,8 +21,9 @@ file of that number in this directory.
   Every repository on disk is searched first, orphans included; when one
   cannot be, nothing is removed. Nothing else removes an LFS object, and with
   `GHM_LFS` off they stay untouched.
-- After the pass every repository is measured again (section 6), and the figures
-  of a removed one go with it. A snapshot is freed by the first pass after its
+- After the pass every repository is looked at, and measured again if its refs,
+  its LFS objects or its size on disk have changed (section 6); the figures of a
+  removed one go with it, and the sums and metrics are brought up to date. A snapshot is freed by the first pass after its
   refs have been archived for the whole window.
 - Retention deletes by age, so it runs only when a complete discovery
   succeeded on the current clock within the last 15 minutes (or two poll

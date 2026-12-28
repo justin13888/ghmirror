@@ -232,7 +232,9 @@ type lfsSums struct{ all, shared, retained int64 }
 
 // SummariseUsage brings what is derived from the measurements up to date: the
 // LFS figures of each repository and today's samples. It returns the total.
-func (s *Store) SummariseUsage(ctx context.Context, now time.Time) (UsageBytes, error) {
+// prune deletes the samples that are too old, and any of a later day; the
+// caller must be sure of the clock, because they cannot be made again.
+func (s *Store) SummariseUsage(ctx context.Context, now time.Time, prune bool) (UsageBytes, error) {
 	var total UsageBytes
 	// Read first: the queries can take a second when there are many LFS
 	// objects, and no other write should have to wait for them.
@@ -303,6 +305,9 @@ func (s *Store) SummariseUsage(ctx context.Context, now time.Time) (UsageBytes, 
 			FROM repo_usage u WHERE true`+updateSample+` RETURNING git_live_bytes, git_retained_bytes, git_other_bytes`,
 			day, total.LFS, total.LFSRetained).Scan(&total.GitLive, &total.GitRetained, &total.GitOther); err != nil {
 			return err
+		}
+		if !prune {
+			return nil
 		}
 		// Later than today: the clock has been set back since.
 		_, err := tx.ExecContext(ctx, `DELETE FROM usage_samples WHERE day <= ? OR day > ?`, day-UsageSampleDays, day)

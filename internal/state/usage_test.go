@@ -79,7 +79,7 @@ func TestSummariseUsage(t *testing.T) {
 	must(t, s.SetLFSRetained(ctx, 1, []string{everywhere.OID, inAcme.OID})) // replaces
 	must(t, s.SetLFSRetained(ctx, 2, []string{inAcme.OID}))
 
-	total, err := s.SummariseUsage(ctx, t0)
+	total, err := s.SummariseUsage(ctx, t0, true)
 	must(t, err)
 	if want := (UsageBytes{GitLive: 5500, GitRetained: 200, GitOther: 35, LFS: 10740, LFSRetained: 700}); total != want {
 		t.Errorf("total = %+v, want %+v", total, want)
@@ -131,11 +131,12 @@ func TestSummariseUsage(t *testing.T) {
 func TestUsageSamples(t *testing.T) {
 	s, _ := open(t)
 	add(t, s, 1, "acme/a")
-	summarise := func(at time.Time) {
+	summariseOn := func(at time.Time, trusted bool) {
 		t.Helper()
-		_, err := s.SummariseUsage(ctx, at)
+		_, err := s.SummariseUsage(ctx, at, trusted)
 		must(t, err)
 	}
+	summarise := func(at time.Time) { t.Helper(); summariseOn(at, true) }
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	measured(t, s, 1, 100, 0, 0)
 	summarise(day.Add(time.Hour))
@@ -163,7 +164,13 @@ func TestUsageSamples(t *testing.T) {
 	}
 	history("the organisation, gone", func() ([]UsageSample, error) { return s.OrgUsageHistory(ctx, "acme") }, first)
 
-	last := day.AddDate(0, 0, UsageSampleDays)
+	// On a clock nobody vouches for nothing is deleted, by age or as of a
+	// later day.
+	last, before := day.AddDate(0, 0, UsageSampleDays), day.AddDate(-50, 0, 0)
+	summariseOn(last, false)
+	summariseOn(before, false)
+	history("samples of an uncertain clock", func() ([]UsageSample, error) { return s.UsageHistory(ctx) },
+		UsageSample{Day: before}, first, UsageSample{Day: second.Day}, UsageSample{Day: last})
 	summarise(last)
 	history("old samples", func() ([]UsageSample, error) { return s.UsageHistory(ctx) },
 		UsageSample{Day: second.Day}, UsageSample{Day: last})

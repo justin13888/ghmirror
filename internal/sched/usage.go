@@ -147,8 +147,14 @@ func (s *Scheduler) measureOne(ctx context.Context, id int64) error {
 		return err
 	}
 	key += " " + objects
+	// The refs do not tell when retention gets to free what an earlier pass,
+	// which failed half way, had already let go of.
+	size, err := m.Size()
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
-	if measured && last.Key == key {
+	if measured && last.Key == key && last.Git() == size {
 		u.seen, u.lfs = refs, objects
 		s.mu.Unlock()
 		return nil
@@ -227,8 +233,12 @@ func (s *Scheduler) takeUsage(ctx context.Context, id int64, m *mirror.Repo, key
 }
 
 // measureAll asks for every repository on disk, synced any more or not.
-// Retention calls it when it is done.
+// Retention calls it when it is done. The sums are due whatever comes of it:
+// a repository or an LFS object may have been removed.
 func (s *Scheduler) measureAll(ctx context.Context, c *cycle) {
+	s.mu.Lock()
+	s.usageChanged = true
+	s.mu.Unlock()
 	ids, err := s.mirrors.IDs()
 	if err != nil {
 		c.log.ErrorContext(ctx, "cannot list the repositories to measure", "error", err.Error())
@@ -252,14 +262,17 @@ func (s *Scheduler) summarise(ctx context.Context, c *cycle) {
 	}
 	now := s.clock.Now()
 	day := now.UTC().Format(time.DateOnly)
+	// Old samples are deleted by age, as retention deletes: only on a clock
+	// that can be trusted. One that cannot leaves that for later.
+	prune := s.clockTrusted()
 	s.mu.Lock()
-	due := s.usageChanged || s.usageDay != day
+	due := s.usageChanged || s.usageDay != day || (prune && s.pruneOwed)
 	s.usageChanged = false
 	s.mu.Unlock()
 	if !due {
 		return
 	}
-	total, err := s.state.SummariseUsage(ctx, now)
+	total, err := s.state.SummariseUsage(ctx, now, prune)
 	var waiting int
 	if err == nil {
 		_, waiting, err = s.state.CountMeasured(ctx, "")
@@ -274,6 +287,7 @@ func (s *Scheduler) summarise(ctx context.Context, c *cycle) {
 		return
 	}
 	s.usageDay = day
+	s.pruneOwed = !prune
 	for kind, n := range map[string]int64{"live": total.GitLive, "retained": total.GitRetained, "other": total.GitOther} {
 		s.metrics.StorageGit.WithLabelValues(kind).Set(float64(n))
 	}

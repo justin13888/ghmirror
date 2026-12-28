@@ -287,7 +287,7 @@ func (p *Pass) expire(ctx context.Context, id int64, cutoff time.Time, res *Resu
 		}
 		return err
 	}
-	if len(out.Refs) == 0 {
+	if len(out.Refs) == 0 && out.ReclaimedBytes == 0 {
 		return nil
 	}
 	p.log.InfoContext(ctx, "retention: expired archive refs", "repo_id", id,

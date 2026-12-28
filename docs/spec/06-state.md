@@ -22,13 +22,15 @@ discovery re-adopts existing `repos/<id>.git` directories.
 - `repo_snapshots`: for each of its newest snapshots the git and LFS bytes it
   references, those it alone holds, and when it was archived.
 - `usage_samples`: one row a day (UTC) for everything, each owner and each
-  repository; kept for 400 days.
+  repository; kept for 400 days. Like history they are deleted by age only while
+  the clock is trusted (section 5).
 - `meta`: schema version and small key/values, among them the volumes and
   limits that the storage pages show.
 
 Storage is measured in the background, never for a page: after a sync that
-changed something, at most once an hour per repository, and after every
-retention pass; one repository at a time. Live is what upstream's refs reach,
+changed something, at most once an hour per repository, and after a retention
+pass where the refs, the LFS objects or the size on disk are not the ones last
+measured; one repository at a time. Live is what upstream's refs reach,
 retained what only archived refs reach, both as the size of the objects in
 their packs; other is the rest of the directory. What a snapshot alone holds
 is what no other snapshot, archived ref or live ref reaches: the space freed

@@ -139,9 +139,11 @@ type Scheduler struct {
 	usage     map[int64]*repoUsage
 	measuring map[int64]bool
 	// usageChanged is true when a measurement is not in the sums yet,
-	// usageDay the day of the last sample.
+	// usageDay the day of the last sample. pruneOwed is true when old
+	// samples were left then, because the clock was not to be trusted.
 	usageChanged bool
 	usageDay     string
+	pruneOwed    bool
 	// maintained is when each repository was last maintained.
 	maintained map[int64]time.Time
 	// retaining is true while a retention pass runs in the background.
