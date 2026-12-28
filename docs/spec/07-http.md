@@ -205,12 +205,10 @@ than its file.
 Markdown and highlighting run two at a time with 2 seconds each; past
 either bound the content is shown plain, and rendered READMEs are cached by
 blob. Highlighting that nobody waits for any more ends at its next rule
-match, in template files (PHTML, Svelte and the like) too, and frees its
-turn; only a template that is the body of an HTTP message is read to its end
-first, in the formats whose code blocks can hold one: Markdown, MDX, Org,
-Gemtext, Markless, Raku, Arturo and Svelte. A file on which one attempt to
-match one highlighting rule takes over 250 milliseconds is also shown plain,
-all of it. A commit page shows at most
+match, in template files (PHTML, Svelte and the like) and in the bodies of
+HTTP messages quoted in code blocks too, and frees its turn. A file on which
+one attempt to match one highlighting rule takes over 250 milliseconds is
+also shown plain, all of it. A commit page shows at most
 512 KiB of diff; logs and the timeline are paged. At most 16 repository
 pages, 8 raw or asset downloads and 4 bundles are served at once; a request waits up
 to 3 seconds for a slot and then gets `503` with `Retry-After`. `orphaned`,

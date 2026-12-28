@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"iter"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/alecthomas/chroma/v3"
@@ -25,8 +26,13 @@ const maxHighlight = 256 << 10
 // render budget.
 const maxMatch = 250 * time.Millisecond
 
-// The library reads its limit when a lexer is first used.
-func init() { chroma.MatchTimeout = maxMatch }
+func init() {
+	// The library reads its limit when a lexer is first used.
+	chroma.MatchTimeout = maxMatch
+	// Takes the place of the library's HTTP lexer wherever a code block
+	// names it.
+	lexers.Register(messageLexer())
+}
 
 // codeFormatter emits CSS classes only: the content security policy
 // forbids inline styles. Lines are numbered and linkable as #L<n>.
@@ -85,6 +91,70 @@ func (h *Handler) code(ctx context.Context, name string, data []byte) template.H
 		return out
 	}
 	return plainPre(data)
+}
+
+// messageLexer is the library's HTTP lexer, except that it can be stopped
+// inside a message's body. The library gives the body to the lexer of its
+// content type without the trace hook stoppable relies on, and a template
+// lexer can then spend minutes before its first token; an emitter passes the
+// hook on.
+func messageLexer() chroma.Lexer {
+	config := &chroma.Config{Name: "HTTP", Aliases: []string{"http"}, NotMultiline: true, DotAll: true}
+	return chroma.MustNewLexer(config, func() chroma.Rules {
+		return chroma.Rules{
+			"root": {
+				{
+					Pattern: `(GET|POST|PUT|DELETE|HEAD|OPTIONS|TRACE|PATCH|CONNECT)( +)([^ ]+)( +)(HTTP)(/)([123](?:\.[01])?)(\r?\n|\Z)`,
+					Type: chroma.ByGroups(chroma.NameFunction, chroma.Text, chroma.NameNamespace, chroma.Text,
+						chroma.KeywordReserved, chroma.Operator, chroma.LiteralNumber, chroma.Text),
+					Mutator: chroma.Push("headers"),
+				},
+				{
+					Pattern: `(HTTP)(/)([123](?:\.[01])?)( +)(\d{3})( *)([^\r\n]*)(\r?\n|\Z)`,
+					Type: chroma.ByGroups(chroma.KeywordReserved, chroma.Operator, chroma.LiteralNumber, chroma.Text,
+						chroma.LiteralNumber, chroma.Text, chroma.NameException, chroma.Text),
+					Mutator: chroma.Push("headers"),
+				},
+			},
+			"headers": {
+				{Pattern: `([^\s:]+)( *)(:)( *)([^\r\n]+)(\r?\n|\Z)`, Type: chroma.EmitterFunc(messageHeader)},
+				{Pattern: `([\t ]+)([^\r\n]+)(\r?\n|\Z)`, Type: chroma.ByGroups(chroma.Text, chroma.Literal, chroma.Text)},
+				{Pattern: `\r?\n`, Type: chroma.Text, Mutator: chroma.Push("content")},
+			},
+			"content": {{Pattern: `.+`, Type: chroma.EmitterFunc(messageBody)}},
+		}
+	})
+}
+
+// contentTypeKey is where messageHeader leaves the content type for
+// messageBody.
+type contentTypeKey struct{}
+
+func messageHeader(groups []string, state *chroma.LexerState) iter.Seq[chroma.Token] {
+	if strings.EqualFold(groups[1], "content-type") {
+		contentType, _, _ := strings.Cut(groups[5], ";")
+		state.Set(contentTypeKey{}, strings.TrimSpace(contentType))
+	}
+	return chroma.ByGroups(chroma.Name, chroma.Text, chroma.Operator, chroma.Text, chroma.Literal, chroma.Text).Emit(groups, state)
+}
+
+func messageBody(groups []string, state *chroma.LexerState) iter.Seq[chroma.Token] {
+	contentType, _ := state.Get(contentTypeKey{}).(string)
+	if contentType == "" {
+		return chroma.Generic.Emit(groups, state)
+	}
+	lexer := lexers.MatchMimeType(contentType)
+	if lexer == nil {
+		// application/problem+json is lexed as application/json.
+		kind, subtype, _ := strings.Cut(contentType, "/")
+		if plus := strings.LastIndex(subtype, "+"); plus >= 0 {
+			lexer = lexers.MatchMimeType(kind + "/" + subtype[plus+1:])
+		}
+	}
+	if lexer == nil {
+		return chroma.Text.Emit(groups, state)
+	}
+	return chroma.UsingLexer(lexer).Emit(groups, state)
 }
 
 // highlighter is the signature of format.
