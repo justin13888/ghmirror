@@ -72,6 +72,7 @@ func TestLoadEveryKeyFromEnvironment(t *testing.T) {
 	c, err := LoadFrom(with(
 		"GHM_OIDC_CLIENT_SECRET_FILE=",
 		"GHM_OIDC_CLIENT_KEY_FILE=/secrets/oidc-key.pem",
+		"GHM_OIDC_MACHINE_AUDIENCE=2001",
 		"GHM_DATA_DIR=/srv/ghm/",
 		"GHM_INCLUDE=Acme/*, other/Tool-?",
 		"GHM_EXCLUDE=acme/secret-*",
@@ -94,6 +95,7 @@ func TestLoadEveryKeyFromEnvironment(t *testing.T) {
 	checks := map[string]bool{
 		"secret file":  c.OIDCClientSecretFile == "",
 		"key file":     c.OIDCClientKeyFile == "/secrets/oidc-key.pem",
+		"audience":     c.OIDCMachineAudience == "2001",
 		"data dir":     c.DataDir == "/srv/ghm",
 		"include":      reflect.DeepEqual(c.Include, []string{"acme/*", "other/tool-?"}),
 		"exclude":      reflect.DeepEqual(c.Exclude, []string{"acme/secret-*"}),

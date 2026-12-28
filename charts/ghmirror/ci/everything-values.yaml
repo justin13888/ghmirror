@@ -11,6 +11,7 @@ oidc:
   clientSecret:
     existingSecret: ghmirror-oidc
     key: secret
+  machineAudience: "280787842058567681"
 include: ["acme/*", "widgets/*"]
 exclude: ["acme/secret-*"]
 skipArchived: true

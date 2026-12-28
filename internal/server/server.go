@@ -38,6 +38,9 @@ type Options struct {
 	OIDCClientID     string
 	OIDCClientSecret string
 	OIDCClientKey    *auth.ClientKey
+	// OIDCMachineAudience is the audience of the issuer's access tokens that
+	// work as a git password; empty when none does.
+	OIDCMachineAudience string
 	// SessionKey signs sessions and clone credentials
 	// (datadir.Layout.SessionKey).
 	SessionKey []byte
@@ -95,8 +98,8 @@ func New(opts Options) (*Server, error) {
 	var err error
 	s.auth, err = auth.New(auth.Options{
 		PublicURL: opts.PublicURL, Issuer: opts.OIDCIssuer, ClientID: opts.OIDCClientID,
-		ClientSecret: opts.OIDCClientSecret, ClientKey: opts.OIDCClientKey, Key: opts.SessionKey, Clock: opts.Clock,
-		Logger: s.log, Metrics: s.metrics, HTTPClient: opts.OIDCHTTPClient,
+		ClientSecret: opts.OIDCClientSecret, ClientKey: opts.OIDCClientKey, MachineAudience: opts.OIDCMachineAudience,
+		Key: opts.SessionKey, Clock: opts.Clock, Logger: s.log, Metrics: s.metrics, HTTPClient: opts.OIDCHTTPClient,
 	})
 	if err != nil {
 		return nil, err

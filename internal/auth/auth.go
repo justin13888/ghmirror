@@ -1,6 +1,7 @@
 // Package auth signs readers in: the OIDC authorization-code flow with PKCE
-// for browsers, a signed session cookie, and stateless clone credentials
-// for git over HTTP Basic (docs/spec.md section 7).
+// for browsers, a signed session cookie, and stateless clone credentials or
+// the provider's machine tokens for git over HTTP Basic (docs/spec.md
+// section 7).
 package auth
 
 import (
@@ -54,6 +55,10 @@ type Options struct {
 	// that enforce FAPI 2.0.
 	ClientSecret string
 	ClientKey    *ClientKey
+	// MachineAudience turns machine tokens on (introspect.go): access tokens
+	// the issuer made for this audience work as a git password. Empty: none
+	// does.
+	MachineAudience string
 	// Key is the HMAC key (datadir.Layout.SessionKey), at least 32 bytes.
 	Key []byte
 	// Clock is the wall clock when nil.
@@ -87,6 +92,7 @@ type Auth struct {
 	// exchangeSlots bounds concurrent token exchanges with the provider,
 	// and pushed sign-in requests.
 	exchangeSlots chan struct{}
+	machine       *machineTokens // nil without a MachineAudience
 	pages         *pages
 
 	mu           sync.Mutex
@@ -169,6 +175,7 @@ func New(opts Options) (*Auth, error) {
 	}
 	a.limiter = newLimiter(a.clock)
 	a.exchangeSlots = make(chan struct{}, maxConcurrentExchanges)
+	a.machine = newMachineTokens(opts.MachineAudience)
 	if a.pages, err = loadPages(a.log); err != nil {
 		return nil, err
 	}
@@ -180,9 +187,15 @@ func New(opts Options) (*Auth, error) {
 
 // Discover fetches the issuer's OpenID Connect configuration now. Success
 // is cached for the life of the process. With a client key, the error wraps
-// ErrUnsupportedProvider when the provider answered but cannot work with it.
+// ErrUnsupportedProvider when the provider answered but cannot work with it;
+// with a MachineAudience, ErrNoIntrospection when it cannot be asked about
+// machine tokens.
 func (a *Auth) Discover(ctx context.Context) error {
-	_, err := a.discover(ctx, true)
+	p, err := a.discover(ctx, true)
+	if err != nil || a.machine == nil {
+		return err
+	}
+	_, err = introspectionOf(p.provider, a.key != nil)
 	return err
 }
 
@@ -248,6 +261,8 @@ type Discovery struct {
 	// PushEndpoint takes pushed authorization requests; empty without a
 	// client key, which alone uses it.
 	PushEndpoint string
+
+	provider *oidc.Provider
 }
 
 // DiscoverIssuer fetches and validates the OpenID Connect configuration of
@@ -269,7 +284,7 @@ func DiscoverIssuer(ctx context.Context, issuer string, strict bool, client *htt
 	if endpoint.AuthURL == "" || endpoint.TokenURL == "" {
 		return Discovery{}, fmt.Errorf("auth: OIDC discovery at %s: the configuration names no authorization or token endpoint", issuer)
 	}
-	found := Discovery{AuthorizationEndpoint: endpoint.AuthURL, TokenEndpoint: endpoint.TokenURL}
+	found := Discovery{AuthorizationEndpoint: endpoint.AuthURL, TokenEndpoint: endpoint.TokenURL, provider: p}
 	if strict {
 		m, err := strictMetadataOf(p)
 		if err != nil {
@@ -285,7 +300,7 @@ type Identity struct {
 	// Subject is the issuer's stable identifier of the user.
 	Subject string
 	// Name is for display; empty for requests authenticated by a clone
-	// credential.
+	// credential or a machine token.
 	Name string
 	// Expires is when the session or credential stops working.
 	Expires time.Time

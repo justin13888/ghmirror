@@ -33,6 +33,10 @@ oidc:
     existingSecret: ""
     # -- The key inside that Secret.
     key: client-key.pem
+  # -- Access tokens the issuer makes for this audience work as a git
+  # password, for unattended clones; whoever gets one can read everything.
+  # Empty: none does.
+  machineAudience: ""
 
 # -- Repositories to mirror, as `owner/repo` globs. Empty: everything the App
 # can read.

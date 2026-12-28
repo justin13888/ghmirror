@@ -219,12 +219,30 @@ which is the credential:
 git clone https://mirror.example.com/<owner>/<repo>.git
 ```
 
+For jobs, use [machine tokens](#unattended-clones) instead.
+
 To see what would be mirrored and why a repository is skipped, without
 waiting for a cycle (compose: `podman compose exec ghmirror ghmirror check`):
 
 ```bash
 kubectl -n ghmirror exec ghmirror-0 -- ghmirror check
 ```
+
+### Unattended clones
+
+A job can clone with an access token from your OIDC provider as the password.
+This is off until you set `oidc.machineAudience` (compose:
+`GHM_OIDC_MACHINE_AUDIENCE`): a token must be issued for that audience and
+unexpired, and any such token can read everything mirrored.
+
+In Zitadel the audience is the ID of the project that holds the ghmirror
+application, in quotes. Create a service user with a client secret and request a token by
+client credentials with the scope
+`urn:zitadel:iam:org:project:id:<project id>:aud`.
+
+ghmirror asks the provider about each token (RFC 7662 introspection) and
+remembers a yes for 60 seconds. Revoking one therefore takes up to a minute,
+and while the provider is down git gets 503.
 
 ## 6. Recover something
 

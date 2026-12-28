@@ -74,7 +74,7 @@ type env struct {
 
 // newEnv serves one mirrored repository, "Acme/Widget" (ID 1), behind a
 // fake identity provider, on a real listener.
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, mutate ...func(*Options)) *env {
 	t.Helper()
 	t.Parallel()
 	e := &env{Env: fixture.New(t), t: t, idp: fakeoidc.New(t), logs: &lockedBuffer{}, spans: tracetest.NewInMemoryExporter()}
@@ -101,11 +101,15 @@ func newEnv(t *testing.T) *env {
 	// OIDC redirect target and the origin POSTs are checked against.
 	e.http = httptest.NewUnstartedServer(nil)
 	publicURL := "http://" + e.http.Listener.Addr().String()
-	e.srv, err = New(Options{
+	opts := Options{
 		PublicURL: publicURL, OIDCIssuer: e.idp.URL, OIDCClientID: e.idp.ClientID, OIDCClientSecret: fakeoidc.DefaultClientSecret, SessionKey: key,
 		State: e.State, Mirror: e.Mirror, Git: e.Git, Clock: e.Clock,
 		Logger: obs.NewLogger(e.logs, slog.LevelDebug), Metrics: e.Metrics, Tracer: e.trace.Tracer(),
-	})
+	}
+	for _, m := range mutate {
+		m(&opts)
+	}
+	e.srv, err = New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

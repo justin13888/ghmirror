@@ -36,6 +36,9 @@ type Config struct {
 	// the key is for providers that enforce FAPI 2.0.
 	OIDCClientSecretFile string
 	OIDCClientKeyFile    string
+	// OIDCMachineAudience is the audience of the provider's access tokens
+	// that work as a git password; empty when none does.
+	OIDCMachineAudience string
 	// DataDir holds the repositories and the state DB.
 	DataDir string
 	// Include and Exclude are lower-cased globs on "owner/repo"
@@ -114,6 +117,7 @@ var keys = []key{
 	{name: "oidc_client_id", required: true, set: func(c *Config, v string) error { c.OIDCClientID = v; return nil }},
 	{name: "oidc_client_secret_file", set: func(c *Config, v string) error { c.OIDCClientSecretFile = v; return nil }},
 	{name: "oidc_client_key_file", set: func(c *Config, v string) error { c.OIDCClientKeyFile = v; return nil }},
+	{name: "oidc_machine_audience", set: func(c *Config, v string) error { c.OIDCMachineAudience = v; return nil }},
 	{name: "data_dir", local: true, def: "/data", set: func(c *Config, v string) (err error) { c.DataDir, err = parseDir(v); return }},
 	{name: "include", list: true, def: "*/*", set: func(c *Config, v string) (err error) { c.Include, err = parseGlobs(v); return }},
 	{name: "exclude", list: true, set: func(c *Config, v string) (err error) { c.Exclude, err = parseGlobs(v); return }},

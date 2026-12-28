@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -183,16 +184,20 @@ func (a *Auth) RequireSession(next http.Handler) http.Handler {
 }
 
 // RequireCredential lets a request through only with HTTP Basic whose
-// password is a valid clone credential; the username is ignored. Session
-// cookies are not accepted: git routes behave the same in every client.
+// password is a valid clone credential or, with a MachineAudience, a machine
+// token; the username is ignored. Session cookies are not accepted: git
+// routes behave the same in every client.
 func (a *Auth) RequireCredential(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, password, ok := r.BasicAuth()
 		if ok {
-			c, err := a.parseCredential(password)
+			id, err := a.passwordIdentity(r.Context(), password)
 			if err == nil {
-				id := authed{Identity: Identity{Subject: c.Subject, Expires: time.Unix(c.Expires, 0).UTC()}}
-				next.ServeHTTP(w, r.WithContext(withAuthed(r.Context(), id)))
+				next.ServeHTTP(w, r.WithContext(withAuthed(r.Context(), authed{Identity: id})))
+				return
+			}
+			if errors.Is(err, errNoAnswer) {
+				a.noAnswer(w, r, err)
 				return
 			}
 			if over, retry := a.fail(r, kindCredential, reasonOf(err)); over {
@@ -207,9 +212,36 @@ func (a *Auth) RequireCredential(next http.Handler) http.Handler {
 	})
 }
 
+// passwordIdentity returns who a git password belongs to. What looks like a
+// clone credential is never sent to the identity provider.
+func (a *Auth) passwordIdentity(ctx context.Context, password string) (Identity, error) {
+	c, err := a.parseCredential(password)
+	if err == nil {
+		return Identity{Subject: c.Subject, Expires: time.Unix(c.Expires, 0).UTC()}, nil
+	}
+	if a.machine == nil || strings.HasPrefix(password, credentialPrefix) {
+		return Identity{}, err
+	}
+	return a.machineIdentity(ctx, password)
+}
+
+// noAnswer refuses a machine token nobody could vouch for. Not with a 401,
+// on which git makes credential helpers forget the password, and not counted
+// as a failure of the client.
+func (a *Auth) noAnswer(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() == nil { // a client that hung up is no outage
+		a.log.WarnContext(r.Context(), "machine token not checked", "error", err.Error())
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(discoveryRetry/time.Second)))
+	http.Error(w, "the identity provider cannot be asked about this token right now", http.StatusServiceUnavailable)
+}
+
 // reasonOf names a token error for the log without any token content.
 func reasonOf(err error) string {
+	var refused refusal
 	switch {
+	case errors.As(err, &refused):
+		return string(refused)
 	case errors.Is(err, errExpired):
 		return "expired"
 	case errors.Is(err, errBadMAC):

@@ -42,6 +42,9 @@ type Metrics struct {
 	Maintenance *prometheus.CounterVec
 
 	HTTPMetrics
+	// TokenIntrospections counts questions to the identity provider about
+	// machine tokens by outcome (auth).
+	TokenIntrospections *prometheus.CounterVec
 	// Writer is 1 in the process that holds the single-writer lock and 0
 	// in one that serves read-only (cli).
 	Writer prometheus.Gauge
@@ -71,6 +74,12 @@ func NewMetrics() *Metrics {
 	m.Maintenance = m.counterVec("ghmirror_maintenance_runs_total",
 		"Repository maintenance runs by outcome (ok, error).", "outcome")
 	m.registerHTTP()
+	m.TokenIntrospections = m.counterVec("ghmirror_token_introspections_total",
+		"Questions to the identity provider about machine tokens by outcome (accepted, refused, error).", "outcome")
+	for _, outcome := range []string{"accepted", "refused", "error"} {
+		// Present from the start, so that the first error is an increase.
+		m.TokenIntrospections.WithLabelValues(outcome)
+	}
 	m.Writer = m.gauge("ghmirror_writer",
 		"Whether this process holds the single-writer lock and mirrors (1) or serves read-only (0).")
 	m.registerSync()
