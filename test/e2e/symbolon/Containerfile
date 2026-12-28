@@ -1,0 +1,3 @@
+# The symbolon that `mise run e2e:symbolon` signs in against (the test reads
+# the image reference from the FROM line). Nothing is built from it.
+FROM ghcr.io/justin13888/symbolon:v0.6.1@sha256:451d6a21aaf2d0a574147103fff2493666e9967626cec90661054d5330f13097
