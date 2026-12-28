@@ -61,6 +61,74 @@ func TestPullsTurnedOffDuringARead(t *testing.T) {
 	}
 }
 
+// Turned off before a read starts, pull requests are not listed. That is no
+// failure, and they are not deleted.
+func TestPullsTurnedOffBeforeARead(t *testing.T) {
+	e := newEnv(t, state.ArchivePull)
+	e.fill()
+	e.must(e.sync(0))
+	e.gh.DisablePulls(1)
+	for _, after := range []time.Duration{time.Hour, 25 * time.Hour} {
+		e.gh.ResetCalls()
+		e.must(e.sync(after))
+		if n := e.gh.Count(fakegithub.Pulls); n != 1 {
+			t.Errorf("the pull requests were listed %d times", n) // or nothing was put to the test
+		}
+		if s := e.syncOf(state.ArchivePull); s.LastError != "" || !s.SyncedAt.Equal(e.Clock.Now()) {
+			t.Errorf("pull requests: %+v", s)
+		}
+	}
+	if !e.item(state.ArchivePull, 2).DeletedAt.IsZero() {
+		t.Error("the pull request counts as deleted")
+	}
+}
+
+// A listing of pull requests that is not there for any other reason is an
+// error.
+func TestPullsNotListed(t *testing.T) {
+	missing := fakegithub.Fault{Endpoint: fakegithub.Pulls, Status: 404}
+	for name, tc := range map[string]struct {
+		upstream func(e *env)
+		// unrecorded: the read goes on with the next call.
+		unrecorded bool
+	}{
+		"turned on": {upstream: func(e *env) { e.gh.Inject(missing) }},
+		"off in another repository of that name": {upstream: func(e *env) {
+			e.gh.UpdateRepo(1, func(r *fakegithub.Repo) { r.FullName = "acme/new" })
+			e.gh.AddRepo(1, fakegithub.Repo{ID: 2, FullName: "acme/app"})
+			e.gh.DisablePulls(2)
+		}},
+		"the repository is not there": {upstream: func(e *env) {
+			e.gh.DisablePulls(1)
+			e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.OneRepo, Status: 404})
+		}},
+		"the rate is limited": {unrecorded: true, upstream: func(e *env) {
+			e.gh.DisablePulls(1)
+			e.gh.Inject(fakegithub.Fault{
+				Endpoint: fakegithub.OneRepo, Status: 429, Header: map[string]string{"Retry-After": "3600"},
+			})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, state.ArchivePull)
+			e.fill()
+			e.must(e.sync(0))
+			before := e.syncOf(state.ArchivePull)
+			tc.upstream(e)
+			if err := e.sync(25 * time.Hour); err == nil {
+				t.Error("no error")
+			}
+			s := e.syncOf(state.ArchivePull)
+			if !s.SyncedAt.Equal(before.SyncedAt) || (s.LastError == "") != tc.unrecorded || s.AttemptedAt.Equal(before.AttemptedAt) != tc.unrecorded {
+				t.Errorf("pull requests: %+v, before %+v", s, before)
+			}
+			if !e.item(state.ArchivePull, 2).DeletedAt.IsZero() {
+				t.Error("the pull request counts as deleted")
+			}
+		})
+	}
+}
+
 // A read keeps the name it started with. Under the old name of a renamed
 // repository nothing is there, which deletes nothing.
 func TestRenameDuringARead(t *testing.T) {
