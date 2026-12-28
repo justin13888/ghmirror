@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,7 +52,7 @@ const (
 // orgName is what GitHub allows as an organization login.
 var orgName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
-// appManifest is the manifest posted to GitHub: a private App that can read
+// appManifest is the manifest posted to GitHub: an App that can read
 // repository contents and metadata, and nothing else.
 type appManifest struct {
 	Name               string            `json:"name"`
@@ -73,11 +75,13 @@ type manifestFlow struct {
 	app       *App
 	org       string
 	name      string
+	public    bool
 	keyPath   string
 	idPath    string
 	githubURL string
 	apiURL    string
-	// base is the URL of the local server; host is its Host header.
+	// base is the URL the browser reaches the local server at; host is its
+	// Host header, from --callback-url or else the listener's address.
 	base string
 	host string
 	// state ties GitHub's redirect to the form this process rendered.
@@ -102,7 +106,10 @@ func (a *App) appManifest(ctx context.Context, args []string) error {
 	org := flags.String("org", "", "")
 	name := flags.String("name", program, "")
 	out := flags.String("out", ".", "")
+	public := flags.Bool("public", false, "")
 	listen := flags.String("listen", "127.0.0.1:0", "")
+	nonLoopback := flags.Bool("allow-non-loopback", false, "")
+	callbackURL := flags.String("callback-url", "", "")
 	githubURL := flags.String("github-url", cfg.GitHubURL, "")
 	apiURL := flags.String("github-api-url", cfg.GitHubAPIURL, "")
 	if err := a.noArgs(flags, args); err != nil {
@@ -112,7 +119,7 @@ func (a *App) appManifest(ctx context.Context, args []string) error {
 		return cfgErr
 	}
 
-	f := &manifestFlow{app: a, org: *org, name: *name, result: make(chan error, 1)}
+	f := &manifestFlow{app: a, org: *org, name: *name, public: *public, result: make(chan error, 1)}
 	var err error
 	switch {
 	case f.org != "" && !orgName.MatchString(f.org):
@@ -126,7 +133,12 @@ func (a *App) appManifest(ctx context.Context, args []string) error {
 	if f.apiURL, err = config.ParseURL(*apiURL); err != nil {
 		return usagef(cmd, "--github-api-url: %v", err)
 	}
-	if err := loopbackAddr(*listen); err != nil {
+	if *callbackURL != "" {
+		if f.host, err = callbackHost(*callbackURL); err != nil {
+			return usagef(cmd, "--callback-url: %v", err)
+		}
+	}
+	if err := checkListen(*listen, *nonLoopback, f.host != ""); err != nil {
 		return usagef(cmd, "--listen: %v", err)
 	}
 
@@ -152,21 +164,51 @@ func (a *App) appManifest(ctx context.Context, args []string) error {
 	return f.run(ctx, *listen)
 }
 
-// loopbackAddr accepts only listen addresses on this machine: the callback
-// carries a code worth the App's private key, so it must not travel over a
-// network. (Use an SSH port forward to reach it from another machine.)
-func loopbackAddr(addr string) error {
+// checkListen accepts a listen address on this machine, and any other only
+// when the operator asked for it: the callback carries a code worth the App's
+// private key, so it must not travel over a network by accident. Behind a
+// published container port the listener has to be reachable from outside the
+// container; the browser then uses the callback URL, which stays on loopback.
+func checkListen(addr string, nonLoopback, fixedCallback bool) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("%q is not host:port", printable(addr))
 	}
-	if host == "localhost" {
+	switch {
+	case isLoopback(host):
 		return nil
-	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("%q is not a loopback address (use 127.0.0.1:<port>)", printable(addr))
+	case !nonLoopback:
+		return fmt.Errorf("%q is not a loopback address (use 127.0.0.1:<port>, or behind a published "+
+			"container port add --allow-non-loopback and --callback-url)", printable(addr))
+	case !fixedCallback:
+		return fmt.Errorf("%q is not a loopback address: --callback-url must say where the browser reaches it", printable(addr))
 	}
 	return nil
+}
+
+// callbackHost returns the Host header a browser sends for the callback URL.
+// Only a loopback origin will do: GitHub's redirect takes the code there over
+// plain HTTP.
+func callbackHost(raw string) (string, error) {
+	invalid := fmt.Errorf("%q is not http://127.0.0.1:<port> (a loopback address and a port, without a path)", printable(raw))
+	u, err := url.Parse(raw)
+	if err != nil || (raw != "http://"+u.Host && raw != "http://"+u.Host+"/") {
+		return "", invalid
+	}
+	host := strings.ToLower(u.Hostname())
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 || !isLoopback(host) {
+		return "", invalid
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String() // the one spelling browsers send
+	}
+	hostport := net.JoinHostPort(host, strconv.FormatUint(port, 10))
+	return strings.TrimSuffix(hostport, ":80"), nil // browsers leave out the default port
+}
+
+func isLoopback(host string) bool {
+	return host == "localhost" || net.ParseIP(host).IsLoopback()
 }
 
 // newURL is where the form posts the manifest.
@@ -185,7 +227,7 @@ func (f *manifestFlow) manifest() appManifest {
 		Description:        "Read-only mirror of the repositories this App is installed on (ghmirror).",
 		HookAttributes:     hookAttributes{URL: manifestHookURL, Active: false},
 		RedirectURL:        f.base + manifestCallbackPath,
-		Public:             false,
+		Public:             f.public,
 		DefaultPermissions: map[string]string{"contents": "read", "metadata": "read"},
 		DefaultEvents:      []string{},
 	}
@@ -207,7 +249,12 @@ func (f *manifestFlow) run(ctx context.Context, listen string) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", listen, err)
 	}
-	f.host = ln.Addr().String()
+	forwarded := ""
+	if f.host == "" {
+		f.host = ln.Addr().String()
+	} else {
+		forwarded = fmt.Sprintf("That address must lead to this command, which listens on %s.\n", ln.Addr())
+	}
 	f.base = "http://" + f.host
 
 	// The conversion must outlive the browser's request but not the command.
@@ -237,7 +284,7 @@ func (f *manifestFlow) run(ctx context.Context, listen string) error {
 		owner = "the organization " + f.org
 	}
 	if _, err := fmt.Fprintf(a.stdout, "Open this URL in a browser on this machine to create the GitHub App under %s:\n\n  %s\n\n"+
-		"Waiting for GitHub to redirect back (up to %s; Ctrl-C to cancel)...\n", owner, f.base+manifestStartPath+f.token, a.manifestTimeout); err != nil {
+		"%sWaiting for GitHub to redirect back (up to %s; Ctrl-C to cancel)...\n", owner, f.base+manifestStartPath+f.token, forwarded, a.manifestTimeout); err != nil {
 		return err
 	}
 

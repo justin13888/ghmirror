@@ -29,9 +29,11 @@ podman run --rm --network host --user 0 -v "$PWD:/out:Z" \
 ```
 
 Open the URL it prints in a browser on the same machine and confirm on
-GitHub. Add `--org <name>` to create the App in an organization. `--network
-host` is required: the command listens on loopback only, which a published
-port cannot reach. With docker use `--user "$(id -u)"` instead of `--user 0`.
+GitHub. Add `--org <name>` to create the App in an organization, and
+`--public` to mirror more than one account ([step 2](#2-install-the-app)).
+`--network host` is required here: the command listens on loopback only, which
+a published port cannot reach. With docker use `--user "$(id -u)"` instead of
+`--user 0`.
 
 Or by hand (Settings → Developer settings → GitHub Apps → New GitHub App):
 turn Webhook **Active** off, set these, then generate a private key.
@@ -41,15 +43,32 @@ turn Webhook **Active** off, set these, then generate a private key.
 | Contents | Read-only |
 | Metadata | Read-only |
 
+### Behind a published port
+
+Where host networking does not reach your browser, as with Docker Desktop on
+macOS and Windows, publish a port instead:
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD:/out" --user "$(id -u)" \
+  ghcr.io/justin13888/ghmirror:latest app-manifest --out /out \
+  --listen 0.0.0.0:8080 --allow-non-loopback --callback-url http://127.0.0.1:8080
+```
+
+Keep the `127.0.0.1` in `-p`: without it the command is open to your network
+while it runs. GitHub's redirect carries a one-time code worth the App's
+private key over plain HTTP, so `--callback-url <url>` takes only a loopback
+address. For another host port, change it in `-p` and in the callback URL.
+
 ## 2. Install the App
 
 Open the install link the command printed (or **Install App** on the App's
 settings page) and select all repositories or only some: ghmirror mirrors
-exactly what the App can read. The App is private, so GitHub installs it
-only on the account that owns it. To mirror other accounts or organizations
-with the same mirror, make the App public (its settings → Advanced) and set
-`include` ([Configuration](#configuration)) to your owners, because anyone
-can then install it.
+exactly what the App can read. The App is private unless you created it with
+`--public`, so GitHub installs it only on the account that owns it. To mirror
+other accounts or organizations with the same mirror it has to be public
+(later: its settings → Advanced). Anyone can then install it, so set `include`
+([Configuration](#configuration)) to your owners, or strangers' repositories
+are mirrored too.
 
 ## 3. Create the OIDC client
 

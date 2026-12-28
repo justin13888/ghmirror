@@ -186,7 +186,11 @@ func TestUsageErrors(t *testing.T) {
 		{"manifest listen public", []string{"app-manifest", "--listen", "0.0.0.0:0"}, "--listen"},
 		{"manifest listen any", []string{"app-manifest", "--listen", ":8080"}, "not a loopback address"},
 		{"manifest listen garbage", []string{"app-manifest", "--listen", "localhost"}, "is not host:port"},
-		{"manifest unknown flag", []string{"app-manifest", "--public"}, "app-manifest: flag provided but not defined"},
+		{"manifest listen opt-in only", []string{"app-manifest", "--listen", "0.0.0.0:8080", "--allow-non-loopback"}, "--callback-url must say"},
+		{"manifest callback only", []string{"app-manifest", "--listen", "0.0.0.0:8080", "--callback-url", "http://127.0.0.1:8080"}, "add --allow-non-loopback"},
+		{"manifest callback host", []string{"app-manifest", "--listen", "0.0.0.0:8080", "--allow-non-loopback", "--callback-url", "http://192.0.2.1:8080"},
+			`--callback-url: "http://192.0.2.1:8080" is not http://127.0.0.1:<port>`},
+		{"manifest unknown flag", []string{"app-manifest", "--private"}, "app-manifest: flag provided but not defined"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

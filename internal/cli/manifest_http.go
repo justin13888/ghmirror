@@ -108,11 +108,15 @@ func (f *manifestFlow) form(w http.ResponseWriter) {
 		f.page(w, http.StatusInternalServerError, pageData{Title: "Internal error"})
 		return
 	}
+	visibility := "private"
+	if f.public {
+		visibility = "public (any GitHub account can install it)"
+	}
 	f.page(w, http.StatusOK, pageData{
 		Title: "Create the ghmirror GitHub App",
 		Lines: []string{
 			"The button sends the App's definition to " + f.githubURL + ", where you confirm it. " +
-				"The App is private and can only read repository contents and metadata.",
+				"The App is " + visibility + " and can only read repository contents and metadata.",
 			"GitHub then sends you back to this page's server, which saves the App's ID and private key.",
 		},
 		Action:   f.newURL(),
@@ -244,6 +248,13 @@ func writeNewFile(path string, data []byte) error {
 
 // report prints the outcome and the next steps.
 func (f *manifestFlow) report(conv *conversion, install string) error {
+	include := ""
+	if f.public {
+		include = `
+       GHM_INCLUDE=<owner>/*,<owner>/*
+     The App is public: anyone can install it, and without GHM_INCLUDE
+     their repositories are mirrored too.`
+	}
 	_, err := fmt.Fprintf(f.app.stdout, `
 GitHub App created: %s
   App ID:       %d
@@ -256,8 +267,8 @@ Next steps:
        %s
   2. Put the private key where the service can read it and configure:
        GHM_APP_ID=%d
-       GHM_APP_KEY_FILE=<path of %s>
+       GHM_APP_KEY_FILE=<path of %s>%s
   3. Run '%s check'.
-`, conv.HTMLURL, conv.ID, f.idPath, f.keyPath, install, conv.ID, AppKeyFile, program)
+`, conv.HTMLURL, conv.ID, f.idPath, f.keyPath, install, conv.ID, AppKeyFile, include, program)
 	return err
 }

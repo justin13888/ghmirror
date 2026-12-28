@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/justin13888/ghmirror/internal/testing/fakegithub"
+	"github.com/justin13888/ghmirror/test/e2e/relay"
 )
 
 // A new user reaches a working mirror using only the README: every command,
@@ -39,44 +40,110 @@ func TestAcceptance_ReadmeOnly(t *testing.T) {
 
 var (
 	startURL  = regexp.MustCompile(`http://\S+/start/\S+`)
+	listensOn = regexp.MustCompile(`which listens on \S+:(\d+)\.$`)
 	formField = regexp.MustCompile(`<form method="post" action="([^"]+)">\s*<input type="hidden" name="manifest" value="([^"]+)">`)
-	valueFlag = regexp.MustCompile(`^--[a-z-]+ <[a-z]+>$`)
+	valueFlag = regexp.MustCompile(`^--[a-z-]+ <[a-z]+>$|^--public$`)
 )
 
-// "Create the GitHub App": the `app-manifest` command as the README runs it
-// in the container, here with the binary and the container's /out being the
-// current directory.
+// "Create the GitHub App": the `app-manifest` command both ways the README
+// runs it in the container. The App of the first is the one used from here on.
 func (w *walk) createApp() {
 	t := w.t
 	sec := w.section("Create the GitHub App")[0]
-	var args []string
+	var runs [][]string
 	for _, c := range sec.Commands() {
 		switch fields := strings.Fields(c.Line); {
 		case slices.Contains(fields, "app-manifest"):
-			args = fields
+			runs = append(runs, fields)
 		case strings.HasPrefix(c.Line, "podman login "):
 		default:
 			t.Fatalf("the README has a command the walkthrough does not know how to follow: %s", c.Line)
 		}
 	}
-	at := slices.Index(args, "app-manifest")
-	mount := slices.Index(args, "-v")
-	if at < 1 || mount < 0 || !strings.HasPrefix(args[at-1], "ghcr.io/justin13888/ghmirror") {
-		t.Fatalf("no `podman run ... -v <dir>:<path> ghcr.io/justin13888/ghmirror app-manifest ...` in %q", sec.Title)
+	if len(runs) != 2 {
+		t.Fatalf("the README runs app-manifest %d times, want once on the host's network and once behind a published port", len(runs))
 	}
 	// The command listens on loopback only; a published port cannot reach
 	// that inside a container.
-	if n := slices.Index(args, "--network"); n < 0 || args[n+1] != "host" || slices.Contains(args, "-p") {
+	if args := runs[0]; valueOf(args, "--network") != "host" || slices.Contains(args, "-p") {
 		t.Errorf("the README runs app-manifest without --network host: its page would be unreachable")
 	}
-	volume := strings.Split(strings.Trim(args[mount+1], `"`), ":")
-	if volume[0] != "$PWD" {
-		t.Fatalf("the README mounts %s, not the current directory", volume[0])
+	w.appManifest(runs[0], w.dir, nil)
+	door := relay.New(t)
+	w.appManifest(w.publishedPort(runs[1], door), t.TempDir(), door)
+
+	// The files the README says it saves, and the flags it mentions.
+	usage, err := exec.Command(build(t), "help", "app-manifest").Output()
+	if err != nil {
+		t.Fatal(err)
 	}
-	sub := args[at:]
+	files := 0
+	for _, code := range sec.Inline() {
+		switch {
+		case strings.HasPrefix(code, "ghmirror-app"):
+			files++
+			if _, err := os.Stat(filepath.Join(w.dir, code)); err != nil {
+				t.Errorf("the README says app-manifest saves %s: %v", code, err)
+			}
+		case valueFlag.MatchString(code) && !strings.Contains(string(usage), "["+code+"]"):
+			t.Errorf("the README mentions `%s`, which app-manifest does not take:\n%s", code, usage)
+		}
+	}
+	if files != 2 {
+		t.Errorf("the README names %d files written by app-manifest, want the ID and the key", files)
+	}
+	id, err := os.ReadFile(filepath.Join(w.dir, "ghmirror-app-id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.settings["GHM_APP_ID"] = strings.TrimSpace(string(id))
+}
+
+// valueOf returns the argument after a flag; "" without the flag.
+func valueOf(args []string, flag string) string {
+	if n := slices.Index(args, flag); n >= 0 && n+1 < len(args) {
+		return args[n+1]
+	}
+	return ""
+}
+
+// publishedPort checks that the ports of the README's `-p` command lead from
+// the callback URL, on the host's loopback interface only, to the listener.
+// It returns the command with ports that are free here: the relay stands in
+// for the published one, and the listener takes any.
+func (w *walk) publishedPort(args []string, door *relay.Relay) []string {
+	w.t.Helper()
+	publish, callback, listen := valueOf(args, "-p"), valueOf(args, "--callback-url"), valueOf(args, "--listen")
+	hostPort, okHost := strings.CutPrefix(callback, "http://127.0.0.1:")
+	port, okPort := strings.CutPrefix(listen, "0.0.0.0:")
+	if !okHost || !okPort || publish != "127.0.0.1:"+hostPort+":"+port || slices.Contains(args, "--network") {
+		w.t.Fatalf("the README's published port does not lead from the callback URL to the listener: -p %s, --callback-url %s, --listen %s", publish, callback, listen)
+	}
+	args = slices.Clone(args)
+	args[slices.Index(args, callback)] = "http://" + door.Addr()
+	args[slices.Index(args, listen)] = "0.0.0.0:0"
+	return args
+}
+
+// appManifest runs one of the README's container commands with the binary,
+// dir being the user's current directory and so the container's /out, and
+// does in the browser what the README says. The door, if any, is the published
+// port: it leads to wherever the command says it listens.
+func (w *walk) appManifest(args []string, dir string, door *relay.Relay) {
+	t := w.t
+	t.Helper()
+	at := slices.Index(args, "app-manifest")
+	if at < 1 || !strings.HasPrefix(args[at-1], "ghcr.io/justin13888/ghmirror") {
+		t.Fatalf("not a `run ... ghcr.io/justin13888/ghmirror app-manifest ...` command: %s", strings.Join(args, " "))
+	}
+	volume := strings.Split(strings.Trim(valueOf(args, "-v"), `"`), ":")
+	if volume[0] != "$PWD" || len(volume) < 2 {
+		t.Fatalf("the README mounts %q, not the current directory", volume)
+	}
+	sub := slices.Clone(args[at:])
 	for i, arg := range sub {
 		if arg == volume[1] {
-			sub[i] = w.dir
+			sub[i] = dir
 		}
 	}
 	cmd := exec.Command(build(t), append(sub, "--github-url", w.fm.URL, "--github-api-url", w.fm.URL)...)
@@ -95,9 +162,17 @@ func (w *walk) createApp() {
 	go func() {
 		defer close(printed)
 		scanner := bufio.NewScanner(stdout)
+		found := ""
 		for scanner.Scan() {
-			if u := startURL.FindString(scanner.Text()); u != "" {
-				printed <- u
+			line := scanner.Text()
+			if u := startURL.FindString(line); u != "" {
+				found = u
+			}
+			if m := listensOn.FindStringSubmatch(line); m != nil && door != nil {
+				door.To("127.0.0.1:" + m[1])
+			}
+			if strings.HasPrefix(line, "Waiting for GitHub") {
+				printed <- found
 			}
 		}
 	}()
@@ -127,32 +202,6 @@ func (w *walk) createApp() {
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("app-manifest: %v\n%s", err, stderr.String())
 	}
-
-	// The files the README says it saves, and the flags it mentions.
-	usage, err := exec.Command(build(t), "help", "app-manifest").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := 0
-	for _, code := range sec.Inline() {
-		switch {
-		case strings.HasPrefix(code, "ghmirror-app"):
-			files++
-			if _, err := os.Stat(filepath.Join(w.dir, code)); err != nil {
-				t.Errorf("the README says app-manifest saves %s: %v", code, err)
-			}
-		case valueFlag.MatchString(code) && !strings.Contains(string(usage), "["+code+"]"):
-			t.Errorf("the README mentions `%s`, which app-manifest does not take:\n%s", code, usage)
-		}
-	}
-	if files != 2 {
-		t.Errorf("the README names %d files written by app-manifest, want the ID and the key", files)
-	}
-	id, err := os.ReadFile(filepath.Join(w.dir, "ghmirror-app-id"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.settings["GHM_APP_ID"] = strings.TrimSpace(string(id))
 }
 
 var envName = regexp.MustCompile(`\bGHM_[A-Z0-9_]+\b`)
