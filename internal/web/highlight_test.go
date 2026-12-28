@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"html/template"
 	"iter"
 	"strings"
 	"testing"
@@ -86,6 +88,41 @@ func TestMessageLexerMatchesLibrary(t *testing.T) {
 		out, ok := format(lexers.Match(name), block[0]+message+block[1], make(chan struct{}))
 		if !ok || !strings.Contains(string(out), `<span class="cp">&lt;?php</span>`) {
 			t.Errorf("%s: the body was not highlighted: %v %s", name, ok, out)
+		}
+	}
+}
+
+// Line numbers do not depend on any lexer: a stalled process can put every
+// expression past maxMatch, the library's fallback lexer's included. Not
+// parallel, as it replaces that lexer for the whole package.
+func TestPlainFallbackNeedsNoLexer(t *testing.T) {
+	fallback := lexers.Fallback
+	defer func() { lexers.Fallback = fallback }()
+	lexers.Fallback = chroma.MustNewLexer(&chroma.Config{Name: "stalled"}, func() chroma.Rules {
+		return chroma.Rules{"root": {{Pattern: `.`, Type: chroma.EmitterFunc(
+			func([]string, *chroma.LexerState) iter.Seq[chroma.Token] { panic("match timeout") })}}}
+	})
+	h := &Handler{
+		renders:   newRenderPool(-1, func(kind string) { t.Errorf("fallback of %s", kind) }),
+		highlight: func(chroma.Lexer, string, <-chan struct{}) (template.HTML, bool) { return "", false },
+	}
+	const line = `<span class="line"><span class="cl">`
+	for name, c := range map[string]struct {
+		source, code string
+		lines        int
+	}{
+		"empty":            {"", "", 0},
+		"markup":           {"<b>&\n", line + "&lt;b&gt;&amp;\n</span></span>", 1},
+		"no final newline": {"a\n\nb", line + "a\n</span></span>" + line + "\n</span></span>" + line + "b</span></span>", 3},
+		"carriage returns": {"a\r\nb\rc", line + "a\n</span></span>" + line + "b\n</span></span>" + line + "c</span></span>", 3},
+		"invalid UTF-8":    {"\xe9\xe9", line + "\ufffd\ufffd</span></span>", 1},
+	} {
+		// a.go has a lexer, which fails; a.unknown has none.
+		for _, file := range []string{"a.go", "a.unknown"} {
+			out := string(h.code(context.Background(), file, []byte(c.source)))
+			if !strings.Contains(out, "<code>"+c.code+"</code>") || strings.Count(out, ` id="L`) != c.lines {
+				t.Errorf("%s in %s: want %d numbered lines of %q, got:\n%s", name, file, c.lines, c.code, out)
+			}
 		}
 	}
 }

@@ -86,11 +86,24 @@ func (h *Handler) code(ctx context.Context, name string, data []byte) template.H
 			return out
 		}
 	}
-	// The plain lexer is one token per line: linear, no expressions.
-	if out, ok := format(lexers.Fallback, source, nil); ok {
+	if out, ok := printTokens(plainTokens(source)); ok {
 		return out
 	}
 	return plainPre(data)
+}
+
+// lineBreaks makes every line break one newline, as lexers do.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// plainTokens is source as one token of plain text, which prints as the
+// library's fallback lexer would print it. That lexer matches expressions, so
+// maxMatch bounds it too, and maxMatch is real time: a process stalled that
+// long would lose its line numbers together with its highlighting.
+func plainTokens(source string) iter.Seq[chroma.Token] {
+	return func(yield func(chroma.Token) bool) {
+		// Through runes, as lexers read: each invalid byte becomes U+FFFD.
+		yield(chroma.Token{Type: chroma.Text, Value: string([]rune(lineBreaks.Replace(source)))})
+	}
 }
 
 // messageLexer is the library's HTTP lexer, except that it can be stopped
@@ -210,26 +223,31 @@ func (s *stoppable) Tokenise(text string, options ...chroma.TokeniseOption) (ite
 // returns when that goroutine has, so nothing is left running behind it.
 func format(lexer chroma.Lexer, source string, stop <-chan struct{}) (out template.HTML, ok bool) {
 	if stop == nil {
-		return printTokens(lexer, source)
+		return lexAndPrint(lexer, source)
 	}
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		out, ok = printTokens(&stoppable{Lexer: lexer, stop: stop}, source)
+		out, ok = lexAndPrint(&stoppable{Lexer: lexer, stop: stop}, source)
 	}()
 	<-ended
 	return out, ok
 }
 
-// printTokens is format without the stop. Runs of one token type are merged
+// lexAndPrint is format without the stop. Runs of one token type are merged
 // above the lexer it is given: a merged token can take thousands of matches,
-// all of them made before anything above it runs. A lexer that fails
-// part-way panics; the formatter turns that into its error.
-func printTokens(lexer chroma.Lexer, source string) (template.HTML, bool) {
+// all of them made before anything above it runs.
+func lexAndPrint(lexer chroma.Lexer, source string) (template.HTML, bool) {
 	tokens, err := chroma.Coalesce(lexer).Tokenise(source)
 	if err != nil {
 		return "", false
 	}
+	return printTokens(tokens)
+}
+
+// printTokens renders tokens with line numbers. A lexer that fails part-way
+// panics; the formatter turns that into its error.
+func printTokens(tokens iter.Seq[chroma.Token]) (template.HTML, bool) {
 	var buf bytes.Buffer
 	if err := codeFormatter.Format(&buf, styles.Fallback, tokens); err != nil {
 		return "", false
