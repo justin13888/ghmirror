@@ -118,6 +118,8 @@ shadowed by another holding the same name; active repositories win a name):
 | `/{repo}/-/bundle?at={RFC3339}` | Bundle download of the ref map at that time |
 | `/{repo}.git/info/refs?service=git-upload-pack` | Smart HTTP advertisement |
 | `/{repo}.git/git-upload-pack` | Smart HTTP upload-pack (`Git-Protocol` forwarded) |
+| `/{repo}.git/info/lfs/objects/batch` | Git LFS batch API, downloads only (with `GHM_LFS`) |
+| `/{repo}.git/info/lfs/objects/{oid}` | One Git LFS object (with `GHM_LFS`) |
 
 `{rev}` is a 40-hex SHA or the longest branch or tag name matching the path
 prefix (a branch wins over a tag of the same name); without one, the default
@@ -139,6 +141,21 @@ takes its child with it, and one that stops reading fails the transfer after
 5 minutes without progress (the same holds for raw files and bundles). A
 failed request is answered with the status text only; what git said goes to
 the log.
+
+Git LFS: with `GHM_LFS` off its two routes are refused like any other git
+service, before authentication. With it on they take what git routes take, and
+a repository's routes know only the objects its own history references: any
+other object, one another repository has included, gets the same `404` as one
+that is nowhere. In a batch answer that `404` is the object's own and the rest
+of the batch is served; an object that is referenced but not stored gets one
+too, saying so. Uploads get `403`; there are no routes for locks. A batch
+request is received under the bounds above, up to 1 MiB and 1000 objects. The
+download links start with `GHM_PUBLIC_URL` and carry no credential: the client
+sends the one it has. Downloads answer range requests; at most 64 run at once,
+the next gets `503` with `Retry-After`, and one that stops reading is ended as
+above. Errors are LFS API error documents. Only with `GHM_LFS` on do the status
+page and a repository's summary say what is stored, and what is missing and
+why.
 
 The route table is data (`server.Routes`): every route template with the
 authentication it is served behind, by which the server dispatches. A

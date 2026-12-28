@@ -167,6 +167,15 @@ func ParseMinFree(v string) (MinFree, error) {
 		}
 		return MinFree{Percent: p}, nil
 	}
+	n, ok := parseSize(v)
+	if !ok {
+		return MinFree{}, bad
+	}
+	return MinFree{Bytes: n}, nil
+}
+
+// parseSize reads a number of bytes with an optional unit.
+func parseSize(v string) (uint64, bool) {
 	digits, factor := v, uint64(1)
 	for _, u := range sizeUnits {
 		if d, ok := strings.CutSuffix(v, u.suffix); ok {
@@ -175,10 +184,19 @@ func ParseMinFree(v string) (MinFree, error) {
 		}
 	}
 	n, err := strconv.ParseUint(digits, 10, 64)
-	if err != nil || (n != 0 && n > math.MaxUint64/factor) {
-		return MinFree{}, bad
+	if err != nil || n > math.MaxUint64/factor {
+		return 0, false
 	}
-	return MinFree{Bytes: n * factor}, nil
+	return n * factor, true
+}
+
+// parseCap reads an upper limit in bytes; 0 is no limit.
+func parseCap(v string) (int64, error) {
+	n, ok := parseSize(v)
+	if !ok || n > math.MaxInt64 {
+		return 0, fmt.Errorf("%q is not a size (examples: 2GiB, 500MB; 0 is no limit)", v)
+	}
+	return int64(n), nil
 }
 
 func parseAddr(v string) (string, error) {

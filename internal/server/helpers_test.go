@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/justin13888/ghmirror/internal/gitx"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/testing/fakeoidc"
 	"github.com/justin13888/ghmirror/internal/testing/fakeupstream"
@@ -70,6 +71,8 @@ type env struct {
 	trace *obs.Tracing
 	// first and tip are the commits of main.
 	first, tip string
+	// lfs is the storage of a newLFSEnv.
+	lfs *lfs.Dir
 }
 
 // newEnv serves one mirrored repository, "Acme/Widget" (ID 1), behind a

@@ -60,6 +60,26 @@
 - name: GHM_MIN_FREE
   value: {{ . | quote }}
 {{- end }}
+{{- if .Values.lfs.enabled }}
+- name: GHM_LFS
+  value: "true"
+{{- if include "ghmirror.lfsVolume" . }}
+- name: GHM_LFS_DIR
+  value: /lfs
+{{- end }}
+{{- with .Values.lfs.maxObject }}
+- name: GHM_LFS_MAX_OBJECT
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.lfs.maxTotal }}
+- name: GHM_LFS_MAX_TOTAL
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.lfs.minFree }}
+- name: GHM_LFS_MIN_FREE
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
 {{- with .Values.logLevel }}
 - name: GHM_LOG_LEVEL
   value: {{ . | quote }}

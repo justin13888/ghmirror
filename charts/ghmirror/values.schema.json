@@ -33,6 +33,26 @@
     "workers": {"type": ["integer", "null"], "minimum": 1},
     "retention": {"type": "string", "pattern": "^(forever|([0-9]+(\\.[0-9]+)?(d|h|m|s|ms|us|µs|ns))*)$"},
     "minFree": {"type": "string"},
+    "lfs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Mirror Git LFS objects and serve them."},
+        "maxObject": {"type": "string", "description": "Largest object to mirror, such as 2GiB. Empty: no limit."},
+        "maxTotal": {"type": "string", "description": "Most that all objects together may take. Empty: no limit."},
+        "minFree": {"type": "string"},
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean", "description": "Put the objects on a volume of their own."},
+            "size": {"type": "string", "minLength": 1},
+            "storageClass": {"type": "string"},
+            "existingClaim": {"type": "string", "description": "Existing PersistentVolumeClaim to use instead of one the chart makes."}
+          }
+        }
+      }
+    },
     "logLevel": {"type": "string", "enum": ["", "debug", "info", "warn", "error"]},
     "healthcheckPingUrl": {"type": "string"},
     "otlp": {

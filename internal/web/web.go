@@ -89,6 +89,9 @@ type Options struct {
 	// Status feeds /-/status. Nil in a process that does not sync (a
 	// read-only replica): the page then shows the state DB's counts only.
 	Status StatusSource
+	// LFS says that LFS objects are mirrored; the pages mention them only
+	// then.
+	LFS bool
 	// Viewer returns the signed-in user of a request, if any.
 	Viewer func(*http.Request) (Viewer, bool)
 	// RenderBudget is how long a page waits for a README to be rendered
@@ -107,6 +110,7 @@ type Handler struct {
 	state     *state.Store
 	mirror    *mirror.Store
 	status    StatusSource
+	lfs       bool
 	viewer    func(*http.Request) (Viewer, bool)
 	clock     clock.Clock
 	log       *slog.Logger
@@ -136,7 +140,7 @@ func New(opts Options) (*Handler, error) {
 	}
 	h := &Handler{
 		publicURL: strings.TrimSuffix(opts.PublicURL, "/"),
-		state:     opts.State, mirror: opts.Mirror, status: opts.Status, viewer: opts.Viewer,
+		state:     opts.State, mirror: opts.Mirror, status: opts.Status, lfs: opts.LFS, viewer: opts.Viewer,
 		clock: opts.Clock, log: opts.Logger, pages: pages,
 		bundles:   make(chan struct{}, maxConcurrentBundles),
 		pageSlots: make(chan struct{}, maxConcurrentPages), downloads: make(chan struct{}, maxConcurrentDownloads),

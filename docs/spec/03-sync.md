@@ -128,6 +128,31 @@ not refused. Commands that talk to upstream run with
 `GIT_ALLOW_PROTOCOL=http:https`; the remote URL must be a plain http(s) URL
 without credentials. Git 2.46 or newer is required.
 
+LFS objects (only with `GHM_LFS`): after each successful sync of a repository,
+apart from the cycle and its workers, so that a large object delays no git
+sync:
+
+1. Find what its live and archived history references: every file under 1024
+   bytes that is a Git LFS pointer. Only history that is new since the last
+   search is read; all of it is after archived history expired (section 5).
+2. Fetch what is not stored, the smallest first: the batch API of the remote
+   (`<url>/info/lfs/objects/batch`, `basic` transfers, 100 objects and about
+   4 GiB at a time), then 4 downloads at once. An object already stored for
+   another repository is not fetched again.
+3. An object larger than `lfs_max_object`, one that would take the total over
+   `lfs_max_total`, and one that would take the volume below `lfs_min_free`
+   wait, with that reason, and are looked at again after each sync. Nothing
+   stored is evicted to make room.
+
+An object that is not delivered, or is not what its pointer says, is asked for
+again with a growing delay (up to 1h) and does not stop the others. When the
+batch API itself fails, the same goes for the whole repository. Neither is a
+failure of the repository's sync: its git history is mirrored and served. The
+installation token goes to the batch API of the remote and nowhere else: a
+redirect of that request is an error, a download gets only the headers the
+answer names for it, and an `https` remote only gets `https` downloads. A
+download without a byte for 2 minutes is given up.
+
 Maintenance (after syncs that changed a repository, at most daily per
 repository) uses only non-deleting commands: `git repack -d --geometric=2
 --write-midx`, `git commit-graph write --reachable --split`,

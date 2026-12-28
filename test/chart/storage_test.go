@@ -5,6 +5,7 @@ package chart
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -58,8 +59,66 @@ func TestAcceptance_GrowableVolume(t *testing.T) {
 		}
 	}
 	rendered, mounted := claims(t, render(t, everything...))
-	if len(rendered) != 1 || at(rendered[0], "spec", "storageClassName") != "fast-ssd" || mounted != "data-mirror-0" {
+	if len(rendered) != 2 || at(rendered[0], "spec", "storageClassName") != "fast-ssd" || mounted != "data-mirror-0" {
 		t.Errorf("everything: claims %v, mounted %q", rendered, mounted)
+	}
+}
+
+// The LFS objects are on the data volume unless they get one of their own:
+// a claim Helm never deletes, or an existing one.
+func TestLFSVolume(t *testing.T) {
+	const dedicated = "lfs.enabled=true,lfs.persistence.enabled=true"
+	for name, tt := range map[string]struct {
+		set, mounted string
+		claims       int
+		env          map[string]string
+	}{
+		"off":              {"lfs.persistence.enabled=true,lfs.maxTotal=1GiB", "", 1, nil},
+		"data volume":      {"lfs.enabled=true,lfs.maxObject=1GiB", "", 1, map[string]string{"GHM_LFS": "true", "GHM_LFS_MAX_OBJECT": "1GiB"}},
+		"dedicated volume": {dedicated + ",lfs.maxTotal=9GiB,lfs.minFree=5%", "ghmirror-lfs", 2, map[string]string{"GHM_LFS": "true", "GHM_LFS_DIR": "/lfs", "GHM_LFS_MAX_TOTAL": "9GiB", "GHM_LFS_MIN_FREE": "5%"}},
+		"existing claim":   {dedicated + ",lfs.persistence.existingClaim=big", "big", 1, map[string]string{"GHM_LFS": "true", "GHM_LFS_DIR": "/lfs"}},
+	} {
+		objs := render(t, "--values", minimal, "--set", tt.set, "--set", "prometheusRule.enabled=true")
+		rendered, _ := claims(t, objs)
+		if len(rendered) != tt.claims {
+			t.Errorf("%s: %d claims, want %d", name, len(rendered), tt.claims)
+		}
+		if tt.claims == 2 && (at(rendered[1], "metadata", "name") != tt.mounted || at(rendered[1], "metadata", "annotations", "helm.sh/resource-policy") != "keep" ||
+			at(rendered[1], "spec", "resources", "requests", "storage") != "100Gi") {
+			t.Errorf("%s: claim %v", name, rendered[1])
+		}
+		pod := at(only(t, objs, "StatefulSet"), "spec", "template", "spec")
+		claim, path, env := "", "", map[string]string{}
+		volumes, _ := at(pod, "volumes").([]any)
+		for _, v := range volumes {
+			if at(v, "name") == "lfs" {
+				claim, _ = at(v, "persistentVolumeClaim", "claimName").(string)
+			}
+		}
+		containers, _ := at(pod, "containers").([]any)
+		mounts, _ := at(containers[0], "volumeMounts").([]any)
+		for _, m := range mounts {
+			if at(m, "name") == "lfs" {
+				path, _ = at(m, "mountPath").(string)
+			}
+		}
+		vars, _ := at(containers[0], "env").([]any)
+		for _, v := range vars {
+			if key, _ := at(v, "name").(string); strings.HasPrefix(key, "GHM_LFS") {
+				env[key], _ = at(v, "value").(string)
+			}
+		}
+		if claim != tt.mounted || (path == "/lfs") != (tt.mounted != "") {
+			t.Errorf("%s: claim %q at %q, want %q", name, claim, path, tt.mounted)
+		}
+		if !maps.Equal(env, tt.env) {
+			t.Errorf("%s: environment %v, want %v", name, env, tt.env)
+		}
+		rule := strings.Join(flatten(only(t, objs, "PrometheusRule")), " ")
+		if watched := strings.Contains(rule, "GhmirrorLfsVolumeNearlyFull"); watched != (tt.mounted != "") ||
+			(watched && !strings.Contains(rule, fmt.Sprintf("persistentvolumeclaim=%q", tt.mounted))) {
+			t.Errorf("%s: the alert on the LFS volume does not follow it", name)
+		}
 	}
 }
 

@@ -1,7 +1,9 @@
-// Package githttp serves git's smart HTTP protocol for clone and fetch, and
-// nothing else: the two upload-pack endpoints run `git upload-pack` on a
-// mirror, every other service and every dumb-protocol path is refused with
-// one fixed answer. There is no code here that could accept a push.
+// Package githttp serves git's smart HTTP protocol for clone and fetch and
+// the download half of the Git LFS API, and nothing else: the two upload-pack
+// endpoints run `git upload-pack` on a mirror, the two LFS endpoints name and
+// send the objects a repository references, every other service and every
+// dumb-protocol path is refused with one fixed answer. There is no code here
+// that could accept a push.
 //
 // The handler does not authenticate; the server wraps it in the clone
 // credential check.
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/gitx"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/mirror"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/state"
@@ -74,6 +77,10 @@ type Options struct {
 	Mirror *mirror.Store
 	// Git runs upload-pack.
 	Git *gitx.Runner
+	// LFS finds LFS objects; nil refuses the LFS endpoints. PublicURL is the
+	// external base URL download links start with, required with it.
+	LFS       *lfs.Reader
+	PublicURL string
 	// MaxConcurrent overrides DefaultMaxConcurrent.
 	MaxConcurrent int
 	// MaxRequestBody overrides DefaultMaxRequestBody.
@@ -95,6 +102,9 @@ type Handler struct {
 	mirror      *mirror.Store
 	git         *gitx.Runner
 	sem         chan struct{}
+	lfs         *lfs.Reader
+	publicURL   string
+	lfsSem      chan struct{}
 	maxBody     int64
 	tmpDir      string
 	bodyStall   time.Duration
@@ -108,7 +118,11 @@ func New(opts Options) (*Handler, error) {
 	if opts.State == nil || opts.Mirror == nil || opts.Git == nil {
 		return nil, errors.New("githttp: State, Mirror and Git are required")
 	}
+	if opts.LFS != nil && opts.PublicURL == "" {
+		return nil, errors.New("githttp: PublicURL is required with LFS")
+	}
 	h := &Handler{
+		lfs: opts.LFS, publicURL: strings.TrimSuffix(opts.PublicURL, "/"), lfsSem: make(chan struct{}, maxLFSDownloads),
 		state: opts.State, mirror: opts.Mirror, git: opts.Git,
 		maxBody: opts.MaxRequestBody, log: opts.Logger, metrics: opts.Metrics,
 		tmpDir: opts.TmpDir, bodyStall: opts.BodyStallTimeout, bodyTimeout: opts.BodyTimeout,
@@ -140,7 +154,7 @@ func New(opts Options) (*Handler, error) {
 // ServeHTTP answers one git request. Requests that are not git endpoints
 // get 404; the server never routes those here.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	route := Match(r)
+	route := h.Match(r)
 	noCache(w.Header())
 	switch route.Kind {
 	case KindForbidden:
@@ -157,6 +171,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.serve(w, r, route, true, h.uploadPack)
+	case KindLFSBatch:
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, http.MethodPost)
+			return
+		}
+		h.lfsBatch(w, r, route)
+	case KindLFSObject:
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w, "GET, HEAD")
+			return
+		}
+		h.lfsObject(w, r, route)
 	default:
 		http.NotFound(w, r)
 	}

@@ -16,6 +16,11 @@ file of that number in this directory.
   the window are removed by the same daily pass; the state row becomes
   `expired`. An expired repository that is listed and allowed again is mirrored
   from scratch.
+- LFS objects (with `GHM_LFS`) go last in that pass: one that no live or
+  archived history of any mirrored repository references any more is removed.
+  Every repository on disk is searched first, orphans included; when one
+  cannot be, nothing is removed. Nothing else removes an LFS object, and with
+  `GHM_LFS` off they stay untouched.
 - Retention deletes by age, so it runs only when a complete discovery
   succeeded on the current clock within the last 15 minutes (or two poll
   intervals, if that is longer): GitHub accepting the App JWT bounds the
@@ -28,3 +33,7 @@ file of that number in this directory.
   when the guard trips are not interrupted; discovery continues. When the
   volume cannot be measured the last answer stands, and if it could never be
   measured the guard is tripped (reason `disk_unknown`) until it can.
+- The volume of the LFS objects has a guard of its own, `lfs_min_free` (default:
+  the value of `min_free`), whether or not it is the data volume. An object is
+  fetched only if the volume stays above the threshold with it. This guard
+  pauses LFS fetches and nothing else.

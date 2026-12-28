@@ -87,7 +87,7 @@ func (h *Handler) prepare(w http.ResponseWriter, r *http.Request) (*spool, int, 
 	if err != nil {
 		return nil, status, err
 	}
-	body, err := h.receive(w, r)
+	body, err := h.receive(w, r, h.maxBody)
 	switch {
 	case errors.Is(err, errBodyTooLarge):
 		return nil, http.StatusRequestEntityTooLarge, err

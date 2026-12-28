@@ -51,7 +51,7 @@ func TestCheckPasses(t *testing.T) {
 	if _, detail := reportLine(t, out, "data dir"); !regexp.MustCompile(`; \d[\d.]* [KMGTPE]?i?B free of \d[\d.]* [KMGTPE]?i?B \(\d+\.\d%\), minimum none \(disk guard disabled\)$`).MatchString(detail) {
 		t.Errorf("data dir line has no free-space readout: %q", detail)
 	}
-	if !strings.HasSuffix(out, "\n6 ok, 0 failed, 0 skipped\n") {
+	if !strings.HasSuffix(out, "\n7 ok, 0 failed, 0 skipped\n") {
 		t.Errorf("summary:\n%s", out)
 	}
 	// It leaves no probe file behind and takes no lock.
@@ -81,7 +81,7 @@ func TestCheckPasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ = runMain(t, checkEnviron(t, dir), "check")
-	if status, detail := reportLine(t, out, "state db"); code != ExitOK || status != "ok" || detail != "schema version 1, 1 repositories (0 ok, 0 failing)" {
+	if status, detail := reportLine(t, out, "state db"); code != ExitOK || status != "ok" || detail != "schema version 2, 1 repositories (0 ok, 0 failing)" {
 		t.Errorf("state db with a live writer: exit %d, %s %q", code, status, detail)
 	}
 	if _, detail := reportLine(t, out, "data dir"); !strings.HasSuffix(detail, "minimum 10%") {
@@ -112,13 +112,13 @@ func TestCheckFailures(t *testing.T) {
 		summary string
 	}{
 		{"configuration", []string{"GHM_DATA_DIR=" + t.TempDir(), "GHM_WORKERS=0"}, "config",
-			"config: GHM_APP_ID is required; ", []string{"data dir", "state db"}, "1 ok, 1 failed, 4 skipped"},
+			"config: GHM_APP_ID is required; ", []string{"data dir", "state db"}, "1 ok, 1 failed, 5 skipped"},
 		{"data directory under a file", checkEnviron(t, filepath.Join(file, "data")), "data dir",
-			"datadir: create ", []string{"state db"}, "4 ok, 1 failed, 1 skipped"},
+			"datadir: create ", []string{"state db"}, "5 ok, 1 failed, 1 skipped"},
 		{"disk below the minimum", checkEnviron(t, t.TempDir(), "GHM_MIN_FREE=9000000TB"), "data dir",
-			"", nil, "5 ok, 1 failed, 0 skipped"},
+			"", nil, "6 ok, 1 failed, 0 skipped"},
 		{"corrupt state DB", checkEnviron(t, corrupt), "state db",
-			"state: ", nil, "5 ok, 1 failed, 0 skipped"},
+			"state: ", nil, "6 ok, 1 failed, 0 skipped"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -205,7 +205,7 @@ func TestCheckExtensionPoint(t *testing.T) {
 	if status, detail := reportLine(t, out.String(), CheckOIDC); status != "FAIL" || detail != "discovery: 404; Not Found" {
 		t.Errorf("oidc: %s %q", status, detail)
 	}
-	if !strings.HasSuffix(out.String(), "\n5 ok, 1 failed, 0 skipped\n") {
+	if !strings.HasSuffix(out.String(), "\n6 ok, 1 failed, 0 skipped\n") {
 		t.Errorf("summary:\n%s", out.String())
 	}
 

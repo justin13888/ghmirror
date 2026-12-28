@@ -14,6 +14,7 @@ import (
 	"github.com/justin13888/ghmirror/internal/config"
 	"github.com/justin13888/ghmirror/internal/datadir"
 	"github.com/justin13888/ghmirror/internal/gitx"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/mirror"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/state"
@@ -56,6 +57,8 @@ type Components struct {
 	Git   *gitx.Runner
 	// Mirrors is read-only when Lock is nil.
 	Mirrors *mirror.Store
+	// LFS is where LFS objects are; nil when LFS is off.
+	LFS lfs.Storage
 	// Readiness is what /readyz evaluates. Register a check for anything
 	// that must work before the process can serve a request.
 	Readiness *obs.Readiness

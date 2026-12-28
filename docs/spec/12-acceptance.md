@@ -29,4 +29,10 @@ unconditionally.
 | StrictProvider | With a client key a sign-in works at a provider that refuses a client secret, a request that was not pushed, a wrong `aud`, a reused `jti`, and a missing or wrong DPoP proof |
 | GrowableVolume | Raising `persistence.size` asks for more storage on the same claim, which Helm never deletes |
 | VolumeHandover | Upgrading an installation of chart 0.1.0 is refused before anything changes, until its StatefulSet is gone and its claim is marked to be kept |
+| LFSOptIn | Unless turned on, no LFS object is asked for and the LFS endpoints are refused like any other service |
+| LFSMirrored | Every LFS object that live or archived history references is fetched, checked and stored once, and a clone from the mirror gets its files |
+| LFSScoped | A repository's LFS endpoints serve the objects that repository references, to whoever may clone it, and no others; nothing can be uploaded |
+| LFSLimits | An object over the limit on one, over the limit on all, or for which the volume has no room waits; nothing stored is evicted and git goes on |
+| LFSFailureIsolated | A missing, damaged or undeliverable LFS object, or an outage of the LFS API, fails no git sync, is reported, and is retried |
+| LFSRetention | An LFS object is removed when retention has removed the last history that references it, and not before |
 | ReadmeOnly | A new user reaches a working mirror using only the README (against the fakes) |

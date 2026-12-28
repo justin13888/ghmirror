@@ -13,4 +13,12 @@
 </table>
 <h2>Failing repositories</h2>
 {{if .Failing}}{{template "repolist" .Failing}}{{else}}<p class="muted">None.</p>{{end}}
+{{with .LFS}}<h2>Git LFS objects</h2>
+<table class="list counts">
+<tbody>
+<tr><td>stored ({{.Size}})</td><td class="num">{{.Objects}}</td></tr>
+{{range .Missing}}<tr><td>{{.Text}}</td><td class="num">{{.Count}}</td></tr>
+{{end}}</tbody>
+</table>
+{{if .LastError}}<p class="error">Last Git LFS error: {{.LastError}}</p>{{end}}{{end}}
 {{end}}{{end}}

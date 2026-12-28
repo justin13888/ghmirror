@@ -19,6 +19,7 @@ import (
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/githttp"
 	"github.com/justin13888/ghmirror/internal/gitx"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/mirror"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/state"
@@ -48,6 +49,8 @@ type Options struct {
 	Mirror     *mirror.Store
 	// Git runs upload-pack for clone and fetch.
 	Git *gitx.Runner
+	// LFS finds LFS objects for clients; nil when LFS is off.
+	LFS *lfs.Reader
 	// Status feeds the sync status page; nil in a process that does not
 	// sync.
 	Status web.StatusSource
@@ -107,13 +110,14 @@ func New(opts Options) (*Server, error) {
 	s.authH = s.auth.Handler()
 	s.git, err = githttp.New(githttp.Options{
 		State: opts.State, Mirror: opts.Mirror, Git: opts.Git, TmpDir: opts.TmpDir,
+		LFS: opts.LFS, PublicURL: opts.PublicURL,
 		MaxConcurrent: opts.MaxConcurrentGit, Logger: s.log, Metrics: s.metrics,
 	})
 	if err != nil {
 		return nil, err
 	}
 	s.pages, err = web.New(web.Options{
-		PublicURL: opts.PublicURL, State: opts.State, Mirror: opts.Mirror, Status: opts.Status,
+		PublicURL: opts.PublicURL, State: opts.State, Mirror: opts.Mirror, Status: opts.Status, LFS: opts.LFS != nil,
 		Viewer: viewer, Clock: opts.Clock, Logger: s.log, Metrics: s.metrics,
 	})
 	if err != nil {

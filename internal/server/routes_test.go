@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/justin13888/ghmirror/internal/web"
@@ -55,7 +56,10 @@ func examples(e *env) map[string][]example {
 		"/{repo}.git/git-upload-pack": {
 			{http.MethodPost, "/Acme/Widget.git/git-upload-pack"}, {http.MethodPost, "/Acme/Widget/git-upload-pack"},
 		},
-		"/{repo}.git/{forbidden}": get("/Acme/Widget.git/HEAD", "/Acme/Widget.git/git-receive-pack"),
+		"/{repo}.git/info/lfs/objects/batch": {{http.MethodPost, "/Acme/Widget.git/info/lfs/objects/batch"}},
+		"/{repo}.git/info/lfs/objects/{oid}": get("/Acme/Widget.git/info/lfs/objects/" + strings.Repeat("a", 64)),
+		"/{repo}.git/{forbidden}": get("/Acme/Widget.git/HEAD", "/Acme/Widget.git/git-receive-pack",
+			"/Acme/Widget.git/info/lfs/locks", "/Acme/Widget.git/info/lfs/objects/"+strings.Repeat("A", 64)),
 	}
 }
 
@@ -87,7 +91,7 @@ func routesWith(t *testing.T, e *env, access Access) (served, other []example) {
 var unauthenticated = []string{"/auth/callback", "/auth/login", "/auth/logout", "/static/style.css"}
 
 func TestRouteTable(t *testing.T) {
-	e := newEnv(t)
+	e := newLFSEnv(t)
 	all := examples(e)
 	var public, refused, templates []string
 	for _, info := range Routes() {

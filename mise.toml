@@ -21,6 +21,8 @@ kubeconform = "0.8.0"
 kubectl = "1.38.0"
 k3d = "5.9.0"
 flux2 = "2.10.2"
+# The client that test/e2e clones Git LFS objects with.
+git-lfs = "3.8.1"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 [settings]

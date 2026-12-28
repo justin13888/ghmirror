@@ -91,7 +91,10 @@ var (
 		"/static/style.css":       AccessPublic,
 		"/{repo}.git/{forbidden}": AccessRefused,
 	}
-	withCredential = []string{"/{repo}.git/info/refs", "/{repo}.git/git-upload-pack"}
+	withCredential = []string{
+		"/{repo}.git/info/refs", "/{repo}.git/git-upload-pack",
+		"/{repo}.git/info/lfs/objects/batch", "/{repo}.git/info/lfs/objects/{oid}",
+	}
 )
 
 // pinnedRoutes checks the route table against the lists above and returns
@@ -138,7 +141,7 @@ func pinnedRoutes(t *testing.T, e *env) (served, other, git, open []example) {
 // readable: not a page, not a file, not a ref. Expired, tampered and
 // cross-purpose tokens are no better than none.
 func TestAcceptance_AuthRequired(t *testing.T) {
-	e := newEnv(t)
+	e := newLFSEnv(t)
 	// Not from the route table's own word: which routes need what is
 	// pinned here, and every other one is treated as needing a session
 	// whatever the table says (pages is those that serve a page, routes

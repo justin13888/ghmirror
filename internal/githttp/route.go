@@ -3,6 +3,8 @@ package githttp
 import (
 	"net/http"
 	"strings"
+
+	"github.com/justin13888/ghmirror/internal/lfs"
 )
 
 // Kind classifies a request path.
@@ -16,6 +18,10 @@ const (
 	KindInfoRefs
 	// KindUploadPack is the upload-pack RPC.
 	KindUploadPack
+	// KindLFSBatch is the Git LFS batch API, and KindLFSObject the download
+	// of one object. Uploads and locks have no route.
+	KindLFSBatch
+	KindLFSObject
 	// KindForbidden is every other git endpoint: another service, or a
 	// dumb-protocol path. It is answered with the fixed refusal.
 	KindForbidden
@@ -27,6 +33,9 @@ type Route struct {
 	// Repo is the repository reference ("owner/name" or "owner/name~id"),
 	// to be resolved through the state DB. It never becomes a path.
 	Repo string
+	// OID is the object of a KindLFSObject request: 64 lower-case hex
+	// digits.
+	OID string
 }
 
 const (
@@ -42,15 +51,19 @@ func (r Route) Template() string {
 		return "/{repo}.git/info/refs"
 	case KindUploadPack:
 		return "/{repo}.git/git-upload-pack"
+	case KindLFSBatch:
+		return "/{repo}.git/info/lfs/objects/batch"
+	case KindLFSObject:
+		return "/{repo}.git/info/lfs/objects/{oid}"
 	case KindForbidden:
 		return "/{repo}.git/{forbidden}"
 	}
 	return ""
 }
 
-// Match classifies a request. Only upload-pack's two endpoints are served;
-// any other service a git client can name, and every dumb-protocol file,
-// is KindForbidden.
+// Match classifies a request. Only upload-pack's two endpoints and the two
+// for downloading LFS objects are served; any other service a git client can
+// name, and every dumb-protocol file, is KindForbidden.
 func Match(r *http.Request) Route {
 	repo, endpoint, ok := ParsePath(r.URL.Path)
 	if !ok {
@@ -64,6 +77,11 @@ func Match(r *http.Request) Route {
 		// No service: the dumb protocol. Another service: not offered.
 	case uploadPackService:
 		return Route{Kind: KindUploadPack, Repo: repo}
+	case lfsBatchEndpoint:
+		return Route{Kind: KindLFSBatch, Repo: repo}
+	}
+	if oid, ok := strings.CutPrefix(endpoint, lfsObjectEndpoint); ok && lfs.ValidOID(oid) {
+		return Route{Kind: KindLFSObject, Repo: repo, OID: oid}
 	}
 	return Route{Kind: KindForbidden, Repo: repo}
 }

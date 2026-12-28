@@ -22,6 +22,7 @@ import (
 
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/github"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/mirror"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/retention"
@@ -63,6 +64,9 @@ type Options struct {
 	Guard *retention.Guard
 	// Retention is the daily pass, which the scheduler starts.
 	Retention *retention.Pass
+	// LFS mirrors the LFS objects of a repository after its sync; nil when
+	// that is off.
+	LFS *lfs.Mirror
 	// Filter decides which listed repositories are mirrored.
 	Filter Filter
 	// PollInterval is the time between cycles (config.PollInterval).
@@ -92,6 +96,7 @@ type Scheduler struct {
 	gh      *github.Client
 	guard   *retention.Guard
 	pass    *retention.Pass
+	lfs     *lfs.Mirror
 	filter  Filter
 	poll    time.Duration
 	pingURL string
@@ -106,6 +111,10 @@ type Scheduler struct {
 
 	// sem holds one slot per worker.
 	sem chan struct{}
+	// lfsSem holds one slot per repository whose LFS objects are being
+	// fetched. They have their own: one large object must not keep other
+	// repositories from being synced.
+	lfsSem chan struct{}
 	// jobs counts everything running in the background.
 	jobs sync.WaitGroup
 
@@ -115,6 +124,9 @@ type Scheduler struct {
 	// inflight holds the repositories queued or being synced, so that a
 	// later cycle does not queue them again.
 	inflight map[int64]bool
+	// lfsInflight holds the repositories whose LFS objects are being, or
+	// wait to be, fetched.
+	lfsInflight map[int64]bool
 	// maintained is when each repository was last maintained.
 	maintained map[int64]time.Time
 	// retaining is true while a retention pass runs in the background.
@@ -138,9 +150,12 @@ func New(opts Options) (*Scheduler, error) {
 		filter: opts.Filter, poll: opts.PollInterval, pingURL: opts.HealthcheckPingURL,
 		http: opts.HTTP, clock: opts.Clock, rand: opts.Rand, wait: opts.Wait,
 		log: opts.Logger, metrics: opts.Metrics, tracer: opts.Tracer,
-		sem:        make(chan struct{}, opts.Workers),
-		inflight:   map[int64]bool{},
-		maintained: map[int64]time.Time{},
+		lfs:         opts.LFS,
+		sem:         make(chan struct{}, opts.Workers),
+		lfsSem:      make(chan struct{}, opts.Workers),
+		inflight:    map[int64]bool{},
+		lfsInflight: map[int64]bool{},
+		maintained:  map[int64]time.Time{},
 	}
 	if s.http == nil {
 		s.http = &http.Client{Timeout: pingTimeout}
@@ -206,10 +221,12 @@ func (s *Scheduler) Run(ctx context.Context) error {
 }
 
 // Cycle runs one cycle and waits for everything it started: discovery, the
-// syncs it dispatched and a retention pass if one was due.
+// syncs it dispatched, their LFS objects and a retention pass if one was due.
 func (s *Scheduler) Cycle(ctx context.Context) CycleResult {
 	cctx, c := s.begin(ctx)
-	return s.finish(cctx, c)
+	res := s.finish(cctx, c)
+	c.lfs.Wait()
+	return res
 }
 
 // Status is what the status page shows about the scheduler.

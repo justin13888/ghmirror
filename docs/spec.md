@@ -36,7 +36,10 @@ Principles:
 - Zero-surprise defaults. Unknown configuration is an error.
 - Docs fit in `README.md` plus `docs/observability.md`.
 
-Non-goals (v1): issues, PRs, releases, wikis, LFS objects, non-GitHub hosts,
+Git LFS objects are mirrored too when that is turned on (`GHM_LFS`); they are
+files next to the repositories, or on a volume of their own.
+
+Non-goals (v1): issues, PRs, releases, wikis, non-GitHub hosts,
 write access, multiple active replicas, SSH.
 
 ## 11. Packages
@@ -53,10 +56,11 @@ write access, multiple active replicas, SSH.
 | `internal/mirror` | One repository: init, sync apply, snapshot log, read queries, maintenance, recovery |
 | `internal/github` | App JWT, token cache, installation and repository listing, rate limits |
 | `internal/sched` | Discovery, filters, worker pool, backoff, orphaning |
+| `internal/lfs` | Git LFS objects: finding pointers, fetching, storage, removal, lookup for readers |
 | `internal/retention` | Disk guard and the retention pass |
 | `internal/auth` | OIDC, sessions, clone credentials |
 | `internal/web` | HTML handlers and templates |
-| `internal/githttp` | Smart HTTP upload-pack |
+| `internal/githttp` | Smart HTTP upload-pack and the download half of the Git LFS API |
 | `internal/server` | The public handler: routing between auth, web and githttp, request logging, spans and metrics, listener settings |
 | `internal/cli` | Subcommands and `serve` wiring |
 | `internal/testing/*` | Fakes: GitHub API, upstream git over HTTP, OIDC provider, App manifest flow; a mirrored-repository fixture |

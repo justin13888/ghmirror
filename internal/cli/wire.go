@@ -53,7 +53,11 @@ const SchedulerService = "scheduler"
 // The scheduler owns the retention pass and the disk guard, so there is no
 // separate retention service. It does not recover the repositories: serve
 // has done that (openStorage) before this runs.
-func wireServe(_ context.Context, c *Components) error {
+func wireServe(ctx context.Context, c *Components) error {
+	objects, err := wireLFS(ctx, c)
+	if err != nil {
+		return err
+	}
 	if !c.Writer() {
 		// Only the writer talks to GitHub; a read-only process needs
 		// neither the App key nor the API. It still serves.
@@ -72,14 +76,18 @@ func wireServe(_ context.Context, c *Components) error {
 	guard := retention.NewGuard(retention.GuardOptions{
 		Path: c.Layout.Root, MinFree: cfg.MinFree, Logger: c.Logger, Metrics: c.Metrics,
 	})
-	pass, err := retention.New(retention.Options{
+	passOpts := retention.Options{
 		State: c.State, Mirrors: c.Mirrors, Retention: cfg.Retention, Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics,
-	})
+	}
+	if objects != nil { // or the interface would not be nil
+		passOpts.LFS = objects
+	}
+	pass, err := retention.New(passOpts)
 	if err != nil {
 		return err
 	}
 	s, err := sched.New(sched.Options{
-		State: c.State, Mirrors: c.Mirrors, GitHub: gh, Guard: guard, Retention: pass, Filter: filter,
+		State: c.State, Mirrors: c.Mirrors, GitHub: gh, Guard: guard, Retention: pass, LFS: objects, Filter: filter,
 		PollInterval: cfg.PollInterval, Workers: cfg.Workers, HealthcheckPingURL: cfg.HealthcheckPingURL,
 		Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
 	})

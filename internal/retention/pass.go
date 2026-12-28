@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/justin13888/ghmirror/internal/clock"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/mirror"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/state"
@@ -24,6 +25,15 @@ const (
 	MetaLastRun = "retention_last_run"
 )
 
+// LFSCollector removes the LFS objects nothing references any more
+// (lfs.Mirror).
+type LFSCollector interface {
+	// Refresh brings what every repository references up to date.
+	Refresh(ctx context.Context) error
+	// Collect does that and removes what nothing references.
+	Collect(ctx context.Context) (lfs.Collected, error)
+}
+
 // Options configures a Pass. State and Mirrors are required.
 type Options struct {
 	State   *state.Store
@@ -31,6 +41,9 @@ type Options struct {
 	// Retention is the window (config.Retention); zero keeps everything
 	// forever.
 	Retention time.Duration
+	// LFS removes the LFS objects nothing references any more; nil when
+	// LFS is off, and then stored objects are left alone.
+	LFS LFSCollector
 	// Interval is the time between passes; DefaultInterval when zero.
 	Interval time.Duration
 	Clock    clock.Clock
@@ -38,11 +51,13 @@ type Options struct {
 	Metrics  *obs.Metrics
 }
 
-// Pass is the retention pass. It is the only caller of the two operations
-// that delete history: mirror.Repo.ExpireArchive and mirror.Store.Remove.
+// Pass is the retention pass. It is the only caller of the operations that
+// delete history: mirror.Repo.ExpireArchive, mirror.Store.Remove and
+// lfs.Mirror.Collect.
 type Pass struct {
 	state     *state.Store
 	mirrors   *mirror.Store
+	lfs       LFSCollector
 	retention time.Duration
 	interval  time.Duration
 	clock     clock.Clock
@@ -60,6 +75,8 @@ type Result struct {
 	ReclaimedBytes int64
 	// RemovedRepos is the number of repositories removed entirely.
 	RemovedRepos int
+	// LFS is what was removed of the LFS objects.
+	LFS lfs.Collected
 	// Failed is the number of repositories the pass could not finish.
 	Failed int
 }
@@ -73,7 +90,7 @@ func New(opts Options) (*Pass, error) {
 		return nil, errors.New("retention: negative retention or interval")
 	}
 	p := &Pass{
-		state: opts.State, mirrors: opts.Mirrors, retention: opts.Retention, interval: opts.Interval,
+		state: opts.State, mirrors: opts.Mirrors, lfs: opts.LFS, retention: opts.Retention, interval: opts.Interval,
 		clock: opts.Clock, log: opts.Logger, metrics: opts.Metrics,
 	}
 	if p.interval == 0 {
@@ -186,8 +203,9 @@ func (p *Pass) remove(ctx context.Context, id int64) (had bool, size int64, err 
 
 // ExpireArchives deletes, in every repository on disk, the archive refs
 // older than the window and reclaims their objects, one repository at a
-// time under its mutex. A repository that fails does not stop the others.
-// It records the pass as finished unless ctx was cancelled.
+// time under its mutex, and then the LFS objects only those referenced. A
+// repository that fails does not stop the others. It records the pass as
+// finished unless ctx was cancelled.
 func (p *Pass) ExpireArchives(ctx context.Context) (Result, error) {
 	var res Result
 	var errs []error
@@ -210,6 +228,11 @@ func (p *Pass) ExpireArchives(ctx context.Context) (Result, error) {
 			}
 		}
 	}
+	// Last: what has just expired no longer references anything.
+	if err := p.collectLFS(ctx, &res); err != nil && ctx.Err() == nil {
+		errs = append(errs, err)
+		p.log.ErrorContext(ctx, "retention: LFS objects", "error", err.Error())
+	}
 	if ctx.Err() != nil {
 		return res, fmt.Errorf("retention: %w", ctx.Err())
 	}
@@ -222,8 +245,26 @@ func (p *Pass) ExpireArchives(ctx context.Context) (Result, error) {
 		errs = append(errs, fmt.Errorf("retention: %w", err))
 	}
 	p.log.InfoContext(ctx, "retention pass finished", "repos", res.Repos, "pruned_refs", res.PrunedRefs,
-		"reclaimed_bytes", res.ReclaimedBytes, "failed", res.Failed)
+		"reclaimed_bytes", res.ReclaimedBytes, "lfs_objects", res.LFS.Objects, "lfs_bytes", res.LFS.Bytes, "failed", res.Failed)
 	return res, errors.Join(errs...)
+}
+
+// collectLFS removes the LFS objects nothing references any more. When
+// nothing expires it removes none, and only refreshes what the repositories
+// that are not synced any more reference.
+func (p *Pass) collectLFS(ctx context.Context, res *Result) (err error) {
+	if p.lfs == nil {
+		return nil
+	}
+	if p.Forever() {
+		err = p.lfs.Refresh(ctx)
+	} else {
+		res.LFS, err = p.lfs.Collect(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("retention: %w", err)
+	}
+	return nil
 }
 
 func (p *Pass) expire(ctx context.Context, id int64, cutoff time.Time, res *Result) error {

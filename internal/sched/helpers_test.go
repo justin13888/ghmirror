@@ -26,6 +26,7 @@ import (
 	"github.com/justin13888/ghmirror/internal/datadir"
 	"github.com/justin13888/ghmirror/internal/github"
 	"github.com/justin13888/ghmirror/internal/gitx"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/mirror"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/retention"
@@ -73,6 +74,8 @@ type settings struct {
 	pingURL                 string
 	apiTimeout              time.Duration
 	wait                    func(context.Context, time.Duration) error
+	// lfs turns LFS on, with these caps.
+	lfs *lfs.Options
 }
 
 type env struct {
@@ -94,6 +97,9 @@ type env struct {
 	free atomic.Uint64
 	// probeFails makes the disk probe return an error.
 	probeFails atomic.Bool
+	// lfsFree is what the probe of the LFS volume reports, out of 1 MiB.
+	lfsFree atomic.Uint64
+	lfs     *lfs.Mirror
 
 	state   *state.Store
 	mirrors *mirror.Store
@@ -115,6 +121,7 @@ func newEnv(t *testing.T, change ...func(*settings)) *env {
 		fn(&e.set)
 	}
 	e.free.Store(500)
+	e.lfsFree.Store(1 << 20)
 	e.up = fakeupstream.New(t)
 	e.gh = fakegithub.New(t, e.clock)
 	e.gh.ProtectUpstream(e.up)
@@ -181,9 +188,14 @@ func (e *env) start() {
 			return e.free.Load(), 1000, nil
 		},
 	})
-	if e.pass, err = retention.New(retention.Options{
+	passOpts := retention.Options{
 		State: e.state, Mirrors: e.mirrors, Retention: e.set.retention, Clock: e.clock, Logger: other, Metrics: e.metrics,
-	}); err != nil {
+	}
+	if e.set.lfs != nil {
+		e.startLFS(other)
+		passOpts.LFS = e.lfs
+	}
+	if e.pass, err = retention.New(passOpts); err != nil {
 		e.t.Fatal(err)
 	}
 	filter, err := NewFilter(e.set.include, e.set.exclude, e.set.skipArchived, e.set.skipForks)
@@ -191,7 +203,7 @@ func (e *env) start() {
 		e.t.Fatal(err)
 	}
 	if e.s, err = New(Options{
-		State: e.state, Mirrors: e.mirrors, GitHub: e.client, Guard: e.guard, Retention: e.pass, Filter: filter,
+		State: e.state, Mirrors: e.mirrors, GitHub: e.client, Guard: e.guard, Retention: e.pass, LFS: e.lfs, Filter: filter,
 		PollInterval: poll, Workers: e.set.workers, HealthcheckPingURL: e.set.pingURL, Clock: e.clock,
 		Rand: func() float64 { return 0 }, Wait: e.set.wait,
 		Logger: obs.NewLogger(e.logs, slog.LevelDebug), Metrics: e.metrics, Tracer: e.trace.Tracer(),

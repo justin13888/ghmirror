@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -56,6 +57,18 @@ type Config struct {
 	Retention time.Duration
 	// MinFree is the free-space threshold of the disk guard.
 	MinFree MinFree
+	// LFS turns the mirroring and serving of Git LFS objects on.
+	LFS bool
+	// LFSDir holds the LFS objects; <DataDir>/lfs unless set.
+	LFSDir string
+	// LFSMaxObject and LFSMaxTotal cap, in bytes, one LFS object and all of
+	// them together; zero is no cap.
+	LFSMaxObject int64
+	LFSMaxTotal  int64
+	// LFSMinFree is the free-space threshold of the volume LFSDir is on;
+	// MinFree unless set.
+	LFSMinFree    MinFree
+	lfsMinFreeSet bool
 	// HTTPAddr and OpsAddr are the listen addresses.
 	HTTPAddr string
 	OpsAddr  string
@@ -127,6 +140,15 @@ var keys = []key{
 	{name: "workers", def: "4", set: func(c *Config, v string) (err error) { c.Workers, err = parseWorkers(v); return }},
 	{name: "retention", def: "365d", set: func(c *Config, v string) (err error) { c.Retention, err = parseRetention(v); return }},
 	{name: "min_free", def: "10%", set: func(c *Config, v string) (err error) { c.MinFree, err = ParseMinFree(v); return }},
+	{name: "lfs", def: "false", set: func(c *Config, v string) (err error) { c.LFS, err = parseBool(v); return }},
+	{name: "lfs_dir", set: func(c *Config, v string) (err error) { c.LFSDir, err = parseDir(v); return }},
+	{name: "lfs_max_object", set: func(c *Config, v string) (err error) { c.LFSMaxObject, err = parseCap(v); return }},
+	{name: "lfs_max_total", set: func(c *Config, v string) (err error) { c.LFSMaxTotal, err = parseCap(v); return }},
+	{name: "lfs_min_free", set: func(c *Config, v string) (err error) {
+		c.LFSMinFree, err = ParseMinFree(v)
+		c.lfsMinFreeSet = true
+		return
+	}},
 	{name: "http_addr", def: ":8080", set: func(c *Config, v string) (err error) { c.HTTPAddr, err = parseAddr(v); return }},
 	{name: "ops_addr", def: ":9090", set: func(c *Config, v string) (err error) { c.OpsAddr, err = parseAddr(v); return }},
 	{name: "healthcheck_ping_url", set: func(c *Config, v string) (err error) { c.HealthcheckPingURL, err = parseURL(v); return }},
@@ -249,8 +271,33 @@ func build(scope Scope, env, file map[string]string, path string) (*Config, erro
 	if scope == ScopeServe && (c.OIDCClientSecretFile == "") == (c.OIDCClientKeyFile == "") {
 		errs = append(errs, errors.New("config: exactly one of GHM_OIDC_CLIENT_SECRET_FILE and GHM_OIDC_CLIENT_KEY_FILE is required"))
 	}
+	if scope == ScopeServe {
+		errs = append(errs, c.settleLFS())
+	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// settleLFS fills in the LFS settings that follow another one, and refuses a
+// directory ghmirror keeps something else in.
+func (c *Config) settleLFS() error {
+	if !c.lfsMinFreeSet {
+		c.LFSMinFree = c.MinFree
+	}
+	if c.LFSDir == "" {
+		c.LFSDir = filepath.Join(c.DataDir, "lfs")
+		return nil
+	}
+	if c.LFSDir == c.DataDir {
+		return fmt.Errorf("config: GHM_LFS_DIR: %s is for other data; choose a directory of its own", c.DataDir)
+	}
+	for _, taken := range []string{"repos", ".ghmirror"} {
+		dir := filepath.Join(c.DataDir, taken)
+		if c.LFSDir == dir || strings.HasPrefix(c.LFSDir, dir+string(filepath.Separator)) {
+			return fmt.Errorf("config: GHM_LFS_DIR: %s is for other data; choose a directory of its own", dir)
+		}
+	}
+	return nil
 }
