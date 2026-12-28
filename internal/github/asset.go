@@ -91,6 +91,10 @@ func (c *Client) openAsset(ctx context.Context, target, tok, scope string) (resp
 			if err == nil {
 				label = strconv.Itoa(resp.StatusCode)
 				c.noteQuota(scope, resp.Header)
+				// Being sent on is GitHub's success, whatever storage says.
+				if resp.StatusCode == http.StatusOK || resp.StatusCode/100 == 3 {
+					c.limiter.ok(epAsset)
+				}
 			}
 			c.metrics.GitHubRequests.WithLabelValues(epAsset, label).Inc()
 			c.metrics.GitHubRequestDuration.WithLabelValues(epAsset).Observe(time.Since(start).Seconds())

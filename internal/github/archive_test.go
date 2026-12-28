@@ -255,6 +255,53 @@ func TestStorageHostRefuses(t *testing.T) {
 	}
 }
 
+// A rate limit without a hint backs off from the start again once GitHub has
+// answered a download, whatever the storage host then says.
+func TestAssetSuccessResetsTheBackoff(t *testing.T) {
+	refusing := httptest.NewServer(http.NotFoundHandler())
+	defer refusing.Close()
+	for name, tc := range map[string]struct {
+		answer *fakegithub.Fault // nil: the fake sends the client on to the content
+		fails  bool
+		second time.Duration
+	}{
+		"redirect":             {second: time.Minute},
+		"direct":               {answer: &fakegithub.Fault{Status: 200}, second: time.Minute},
+		"storage host refuses": {answer: &fakegithub.Fault{Status: 302, Header: map[string]string{"Location": refusing.URL}}, fails: true, second: time.Minute},
+		"refused redirect":     {answer: &fakegithub.Fault{Status: 302, Header: map[string]string{"Location": "ftp://storage.example/x"}}, fails: true, second: time.Minute},
+		"API error":            {answer: &fakegithub.Fault{Status: 500}, fails: true, second: 2 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := archiveEnv(t)
+			e.gh.SetRelease(10, fakegithub.Release{ID: 5, Tag: "v1", PublishedAt: t0, Assets: []fakegithub.Asset{{ID: 51, Name: "a", Content: []byte("a")}}})
+			ctx := context.Background()
+			limited := func(want time.Duration) {
+				t.Helper()
+				e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.AssetContent, Status: 429})
+				now := e.clock.Now()
+				var rl *RateLimitError
+				if _, err := e.c.Asset(ctx, ref, 51); !errors.As(err, &rl) || rl.Until.Sub(now) != want {
+					t.Fatalf("limited: %v, want a pause of %v", err, want)
+				}
+				e.clock.Set(rl.Until)
+			}
+			limited(time.Minute)
+			if tc.answer != nil {
+				tc.answer.Endpoint = fakegithub.AssetContent
+				e.gh.Inject(*tc.answer)
+			}
+			body, err := e.c.Asset(ctx, ref, 51)
+			if (err != nil) != tc.fails {
+				t.Fatalf("the download in between: %v", err)
+			}
+			if err == nil {
+				_ = body.Close()
+			}
+			limited(tc.second)
+		})
+	}
+}
+
 // A run of downloads notices by itself that little of the quota is left.
 func TestAssetsNoteTheQuota(t *testing.T) {
 	e := archiveEnv(t)
