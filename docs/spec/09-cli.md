@@ -22,7 +22,8 @@ usage error. Errors are one line on stderr, output on stdout, logs JSON on stder
   else may become the writer while this process might still be writing.
 - `check` prints one line per check (`ok`, `FAIL`, or `skip` when a
   prerequisite failed) and exits `1` if any failed, free space below `min_free`
-  (and, with `GHM_LFS`, below `lfs_min_free`) included. With a client key it
+  (and, with `GHM_LFS`, below `lfs_min_free`) included, and so is an installation
+  that lacks a permission `GHM_ARCHIVE_*` needs. With a client key it
   prints the public half as a JSON Web Key, to register at the provider, and
   checks that the provider supports strict mode. It takes no lock, opens the
   state DB read-only and may run next to `serve`.
@@ -42,11 +43,11 @@ usage error. Errors are one line on stderr, output on stdout, logs JSON on stder
   `refs-at` prints the snapshot's `refs` file (section 4) and names the snapshot on
   stderr, also for an expired one, which `export` refuses, as it does a terminal.
 - `app-manifest [--org <name>] [--name <app>] [--out <dir>] [--public]
-  [--listen <addr>] [--allow-non-loopback] [--callback-url <url>]
+  [--issues] [--pulls] [--listen <addr>] [--allow-non-loopback] [--callback-url <url>]
   [--github-url <url>] [--github-api-url <url>]` serves, on a loopback
   address, a page whose single button posts the App manifest to GitHub: an
   App with `contents: read` and `metadata: read`, no events, an inactive
-  webhook. The App is private, installable only on the account that owns it,
+  webhook; `--issues` adds `issues: read` and `--pulls` `pull_requests: read`. The App is private, installable only on the account that owns it,
   unless `--public` is given; anyone can install a public App, so the next
   steps the command prints then include `GHM_INCLUDE`.
   A `--listen` address that is not loopback (for a published container port)

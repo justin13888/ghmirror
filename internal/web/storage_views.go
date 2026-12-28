@@ -21,11 +21,13 @@ type trendView struct {
 	Legend []legendItem
 	Rows   []trendRow
 	LFS    bool
+	// Archive: there was something of issues, pull requests and releases.
+	Archive bool
 }
 
 type trendRow struct {
-	Day                               string
-	Live, Retained, LFS, Other, Total string
+	Day                                        string
+	Live, Retained, LFS, Other, Archive, Total string
 }
 
 type meterView struct {
@@ -43,34 +45,46 @@ type storageRow struct {
 	Name, URL string
 	Status    state.Status
 	Repos     int
-	// Live to Other are what Bar shows, Total their sum.
-	Live, Retained, LFS, Other, Total string
-	Shared                            string
-	Bar, Spark                        template.HTML
+	// Live to Archive are what Bar shows, Total their sum.
+	Live, Retained, LFS, Other, Archive, Total string
+	Shared                                     string
+	Bar, Spark                                 template.HTML
 	// Change is what the trend comes to.
 	Change string
 }
 
 func tiles(b state.UsageBytes, lfs bool) []tile {
-	if !lfs {
-		return []tile{
-			{"In use", humanSize(b.Total()), "on disk, everything counted"},
-			{"Live", humanSize(b.GitLive), "what upstream has now"},
-			{"Retained", humanSize(b.GitRetained), "discarded upstream, kept until retention removes it"},
+	const everything = "on disk, everything counted"
+	kept := tile{"Retained", humanSize(b.GitRetained + b.LFSRetained + b.ArchiveRetained), "discarded upstream, kept until retention removes it"}
+	if !lfs && b.Archive == 0 {
+		return []tile{{"In use", humanSize(b.Total()), everything}, {"Live", humanSize(b.GitLive), "what upstream has now"}, kept}
+	}
+	out := []tile{{"In use", humanSize(b.Total()), everything}, {"Git", humanSize(b.Git()), "of it retained " + humanSize(b.GitRetained)}}
+	if lfs {
+		out = append(out, tile{"Git LFS", humanSize(b.LFS), "of it retained " + humanSize(b.LFSRetained)})
+	}
+	if b.Archive > 0 {
+		out = append(out, tile{archiveSeries.Name, humanSize(b.Archive), "of it retained " + humanSize(b.ArchiveRetained)})
+	}
+	return append(out, kept)
+}
+
+// usageLegend names the parts a chart by size can have.
+func usageLegend(lfs, archived bool) []legendItem {
+	var out []legendItem
+	for _, s := range usageSeries {
+		if (s.Class != lfsSeries.Class || lfs) && (s.Class != archiveSeries.Class || archived) {
+			out = append(out, legendItem{Class: s.Class, Name: s.Name})
 		}
 	}
-	return []tile{
-		{"In use", humanSize(b.Total()), "git and LFS data together"},
-		{"Git", humanSize(b.Git()), "of it retained " + humanSize(b.GitRetained)},
-		{"Git LFS", humanSize(b.LFS), "of it retained " + humanSize(b.LFSRetained)},
-		{"Retained", humanSize(b.GitRetained + b.LFSRetained), "discarded upstream, kept until retention removes it"},
-	}
+	return out
 }
 
 func usageRow(b state.UsageBytes, largest int64) storageRow {
 	parts := segmentsOf(b)
 	return storageRow{
-		Live: humanSize(b.GitLive), Retained: humanSize(b.GitRetained), LFS: humanSize(b.LFS), Other: humanSize(b.GitOther), Total: humanSize(b.Total()),
+		Live: humanSize(b.GitLive), Retained: humanSize(b.GitRetained), LFS: humanSize(b.LFS), Other: humanSize(b.GitOther),
+		Archive: humanSize(b.Archive), Total: humanSize(b.Total()),
 		Bar: barChart(describe(parts), parts, max(largest, 1), 0, 12),
 	}
 }
@@ -129,11 +143,10 @@ func change(samples []state.UsageSample) string {
 func trendOf(label string, history []state.UsageSample, lfs bool) trendView {
 	samples := thin(history, maxTrendPoints)
 	v := trendView{LFS: lfs}
-	for _, s := range usageSeries {
-		if s.Class != lfsSeries.Class || lfs {
-			v.Legend = append(v.Legend, legendItem{Class: s.Class, Name: s.Name})
-		}
+	for _, s := range samples {
+		v.Archive = v.Archive || s.Archive > 0
 	}
+	v.Legend = usageLegend(lfs, v.Archive)
 	if len(samples) > 1 {
 		v.Chart = trendChart(label+": "+change(history), samples, usageSeries)
 	}
@@ -141,7 +154,7 @@ func trendOf(label string, history []state.UsageSample, lfs bool) trendView {
 		s := samples[i]
 		v.Rows = append(v.Rows, trendRow{
 			Day: s.Day.Format(time.DateOnly), Live: humanSize(s.GitLive), Retained: humanSize(s.GitRetained),
-			LFS: humanSize(s.LFS), Other: humanSize(s.GitOther), Total: humanSize(s.Total()),
+			LFS: humanSize(s.LFS), Other: humanSize(s.GitOther), Archive: humanSize(s.Archive), Total: humanSize(s.Total()),
 		})
 	}
 	return v
@@ -168,6 +181,7 @@ func volumeMeter(v state.StorageVolume, b state.UsageBytes, several bool) meterV
 	}
 	if v.Git {
 		take(otherSeries)
+		take(archiveSeries) // under the same data directory
 	}
 	if several {
 		out.Title = "Volume of the repositories"

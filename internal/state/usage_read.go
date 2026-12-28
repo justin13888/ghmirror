@@ -16,12 +16,12 @@ type UsageSample struct {
 	Repos int
 }
 
-const sampleColumns = `day, repos, git_live_bytes, git_retained_bytes, git_other_bytes, lfs_bytes, lfs_retained_bytes`
+const sampleColumns = `day, repos, git_live_bytes, git_retained_bytes, git_other_bytes, lfs_bytes, lfs_retained_bytes, archive_bytes, archive_retained_bytes`
 
 func scanSample(rows *sql.Rows, dest ...any) (UsageSample, error) {
 	var v UsageSample
 	var day int64
-	err := rows.Scan(append(dest, &day, &v.Repos, &v.GitLive, &v.GitRetained, &v.GitOther, &v.LFS, &v.LFSRetained)...)
+	err := rows.Scan(append(dest, &day, &v.Repos, &v.GitLive, &v.GitRetained, &v.GitOther, &v.LFS, &v.LFSRetained, &v.Archive, &v.ArchiveRetained)...)
 	v.Day = time.Unix(day*secondsPerDay, 0).UTC()
 	return v, err
 }
@@ -70,7 +70,7 @@ func (s *Store) UsageByOrg(ctx context.Context) ([]OrgUsage, error) {
 		return err
 	}, `SELECT key, `+sampleColumns+` FROM usage_samples
 		WHERE scope = 'org' AND day = (SELECT max(day) FROM usage_samples WHERE scope = 'all')
-		ORDER BY git_live_bytes + git_retained_bytes + git_other_bytes + lfs_bytes DESC, key`)
+		ORDER BY git_live_bytes + git_retained_bytes + git_other_bytes + lfs_bytes + archive_bytes DESC, key`)
 	return out, err
 }
 
@@ -81,10 +81,13 @@ type MeasuredRepo struct {
 }
 
 const usageColumns = `u.measured_at, u.measured_key, u.live_bytes, u.retained_bytes, ` + otherBytes + `,
-	u.snapshots, u.unattributed, u.lfs_bytes, u.lfs_shared_bytes, u.lfs_retained_bytes`
+	u.snapshots, u.unattributed, u.lfs_bytes, u.lfs_shared_bytes, u.lfs_retained_bytes, u.archive_bytes, u.archive_retained_bytes`
 
 func (u *RepoUsage) dest(at *int64) []any {
-	return []any{at, &u.Key, &u.GitLive, &u.GitRetained, &u.GitOther, &u.Snapshots, &u.Unattributed, &u.LFS, &u.LFSShared, &u.LFSRetained}
+	return []any{
+		at, &u.Key, &u.GitLive, &u.GitRetained, &u.GitOther, &u.Snapshots, &u.Unattributed, &u.LFS, &u.LFSShared, &u.LFSRetained,
+		&u.Archive, &u.ArchiveRetained,
+	}
 }
 
 // MeasuredRepos returns the measured repositories, the largest first, limit
@@ -103,7 +106,7 @@ func (s *Store) MeasuredRepos(ctx context.Context, org string, offset, limit int
 		return nil
 	}, `SELECT r.id, r.full_name, r.status, `+usageColumns+` FROM repo_usage u JOIN repos r ON r.id = u.repo_id
 		WHERE ?1 = '' OR `+ownerOf+` = ?1
-		ORDER BY u.live_bytes + u.retained_bytes + `+otherBytes+` + u.lfs_bytes DESC, r.id LIMIT ?2 OFFSET ?3`,
+		ORDER BY u.live_bytes + u.retained_bytes + `+otherBytes+` + u.lfs_bytes + u.archive_bytes DESC, r.id LIMIT ?2 OFFSET ?3`,
 		strings.ToLower(org), limit, offset)
 	return out, err
 }

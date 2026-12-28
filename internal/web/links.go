@@ -64,17 +64,29 @@ func (l links) Bundle(t time.Time) string {
 	return l.base + "/-/bundle?at=" + url.QueryEscape(t.UTC().Format(time.RFC3339))
 }
 
+// Archive is the listing with the keyword (issues, pulls, releases), Archived
+// the page of one of what it lists.
+func (l links) Archive(keyword string) string { return l.base + "/-/" + keyword }
+func (l links) Archived(keyword string, number int64) string {
+	return l.Archive(keyword) + "/" + strconv.FormatInt(number, 10)
+}
+func (l links) Asset(id int64) string { return l.Archived("asset", id) }
+
 // Clone is the URL `git clone` takes.
 func (l links) Clone(publicURL string) string {
 	return publicURL + "/" + escapePath(l.name) + ".git"
 }
 
-// paged appends ?page=N to a URL without a query.
+// paged adds page=N to the query of a URL.
 func paged(u string, n int) string {
 	if n <= 1 {
 		return u
 	}
-	return u + "?page=" + strconv.Itoa(n)
+	sep := "?"
+	if strings.Contains(u, "?") {
+		sep = "&"
+	}
+	return u + sep + "page=" + strconv.Itoa(n)
 }
 
 // splitName returns the owner of a repository in lower case, and its own name.

@@ -97,6 +97,10 @@ func (h *Handler) describeUsage(v *storageRepoView, u state.RepoUsage, history [
 	if !v.LFS {
 		parts = append(parts[:2:2], parts[4])
 	}
+	if u.Archive > 0 {
+		parts = append(parts, segment{archiveSeries.Class, "Issues, pull requests and releases", u.Archive - u.ArchiveRetained},
+			segment{"s-archive-retained", "Superseded or deleted issues, pull requests and releases", u.ArchiveRetained})
+	}
 	v.Split = barChart(describe(parts), parts, max(u.Total(), 1), 0, 28)
 	for _, p := range parts {
 		v.Parts = append(v.Parts, legendItem{Class: p.Class, Name: p.Name, Size: humanSize(p.Bytes)})

@@ -1,5 +1,6 @@
 // Package github is the minimal GitHub App client ghmirror needs: the App
-// JWT, installation tokens, the installation and repository listings, and
+// JWT, installation tokens, the installation and repository listings, issues,
+// pull requests and releases (docs/spec/13-archive.md), and
 // the rate-limit pause (docs/spec/03-sync.md). It is built on net/http;
 // no token ever reaches a log line, an error, a span or a metric label.
 package github
@@ -77,11 +78,13 @@ type Options struct {
 
 // Client talks to the GitHub API as one App. It is safe for concurrent use.
 type Client struct {
-	appID   int64
-	key     *rsa.PrivateKey
-	api     string
-	git     string
-	http    *http.Client
+	appID int64
+	key   *rsa.PrivateKey
+	api   string
+	git   string
+	http  *http.Client
+	// direct is http, except that it does not follow redirects.
+	direct  *http.Client
 	clock   clock.Clock
 	log     *slog.Logger
 	metrics *obs.Metrics
@@ -115,6 +118,9 @@ func New(opts Options) (*Client, error) {
 	if c.http == nil {
 		c.http = &http.Client{Timeout: DefaultTimeout}
 	}
+	direct := *c.http
+	direct.CheckRedirect = keepRedirect
+	c.direct = &direct
 	if c.clock == nil {
 		c.clock = clock.System{}
 	}

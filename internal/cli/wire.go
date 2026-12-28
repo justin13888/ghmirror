@@ -7,15 +7,18 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/config"
 	"github.com/justin13888/ghmirror/internal/github"
 	"github.com/justin13888/ghmirror/internal/obs"
 	"github.com/justin13888/ghmirror/internal/retention"
 	"github.com/justin13888/ghmirror/internal/sched"
+	"github.com/justin13888/ghmirror/internal/state"
 )
 
 // This file is the seam between this package and the packages `serve` and
@@ -82,12 +85,20 @@ func wireServe(ctx context.Context, c *Components) error {
 	if objects != nil { // or the interface would not be nil
 		passOpts.LFS = objects
 	}
+	threads, err := archive.New(archive.Options{
+		State: c.State, Dir: archive.NewDir(c.Layout.Archive, c.Layout.Tmp), GitHub: gh, Kinds: archiveKinds(cfg),
+		Room: guard.Room, Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics,
+	})
+	if err != nil {
+		return err
+	}
+	passOpts.Archive = threads // with every kind off too: what was stored before still expires
 	pass, err := retention.New(passOpts)
 	if err != nil {
 		return err
 	}
 	s, err := sched.New(sched.Options{
-		State: c.State, Mirrors: c.Mirrors, GitHub: gh, Guard: guard, Retention: pass, LFS: objects, Filter: filter,
+		State: c.State, Mirrors: c.Mirrors, GitHub: gh, Guard: guard, Retention: pass, LFS: objects, Archive: threads, Filter: filter,
 		Storage: sched.StorageOptions{
 			DataDir: c.Layout.Root, LFSDir: cfg.LFSDir, MinFree: cfg.MinFree, LFSMinFree: cfg.LFSMinFree,
 			LFSMaxTotal: cfg.LFSMaxTotal, Retention: cfg.Retention,
@@ -101,6 +112,34 @@ func wireServe(ctx context.Context, c *Components) error {
 	c.AddWriter(Service{Name: SchedulerService, Run: s.Run})
 	// Last, so it is the first to stop accepting at shutdown.
 	return wirePublic(c, s)
+}
+
+// archiveKinds are the kinds that are turned on.
+func archiveKinds(cfg *config.Config) []state.ArchiveKind {
+	var kinds []state.ArchiveKind
+	if cfg.ArchiveIssues {
+		kinds = append(kinds, state.ArchiveIssue)
+	}
+	if cfg.ArchivePulls {
+		kinds = append(kinds, state.ArchivePull)
+	}
+	if cfg.ArchiveReleases {
+		kinds = append(kinds, state.ArchiveRelease)
+	}
+	return kinds
+}
+
+// missingPermissions names what an installation does not let the App read
+// although it is turned on. Releases need nothing beyond the contents.
+func missingPermissions(cfg *config.Config, inst github.Installation) []string {
+	var missing []string
+	if cfg.ArchiveIssues && inst.Permissions["issues"] == "" {
+		missing = append(missing, "Issues (GHM_ARCHIVE_ISSUES)")
+	}
+	if cfg.ArchivePulls && inst.Permissions["pull_requests"] == "" {
+		missing = append(missing, "Pull requests (GHM_ARCHIVE_PULLS)")
+	}
+	return missing
 }
 
 // newGitHub builds the App client from the configuration.
@@ -151,6 +190,10 @@ func checkApp(ctx context.Context, cc *CheckContext) (string, error) {
 			suspended++
 			cc.Listf("suspended  installation %d (%s): its repositories cannot be listed or fetched", inst.ID, inst.Account)
 			continue
+		}
+		if missing := missingPermissions(cfg, inst); len(missing) > 0 {
+			return "", fmt.Errorf("installation %d (%s) does not grant read access to %s: add the permission in the App's settings and accept it on the installation",
+				inst.ID, inst.Account, strings.Join(missing, " and "))
 		}
 		repos, err := gh.Repositories(ctx, inst.ID)
 		if err != nil {

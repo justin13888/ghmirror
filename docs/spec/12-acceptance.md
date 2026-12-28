@@ -38,4 +38,9 @@ unconditionally.
 | StorageUsage | Live, retained and LFS bytes, and what each snapshot references and alone holds, agree with files of known size; a stored LFS object counts once in every total |
 | StorageFreed | When a snapshot expires, retention frees what the snapshot was said to hold alone |
 | StoragePages | The storage pages show these figures by organisation, repository and snapshot in script-free charts with a table each, and say what has not been measured |
+| ArchiveOptIn | Unless turned on, no issue, pull request or release is asked for, no permission is needed for them and no page shows any |
+| ArchiveMirrored | Each kind that is on is stored with its discussion and assets, edits to an issue or a comment and deletions are picked up, and nothing unchanged gets a new version |
+| ArchiveRetention | A replaced version, a deleted item and a removed asset are kept for the retention window and removed after it; what upstream still has stays |
+| ArchiveFailureIsolated | A failing or refused issue, release, asset or listing fails no git sync, deletes nothing, is reported, and is retried |
+| ArchivePages | Signed-in readers see lists, discussions, older versions and assets in script-free pages; without a session nothing is answered, and an asset is only ever a download |
 | ReadmeOnly | A new user reaches a working mirror using only the README (against the fakes) |

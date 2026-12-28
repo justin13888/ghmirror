@@ -1,5 +1,5 @@
-// Package fakegithub is an in-process GitHub API for tests: the three
-// endpoints the App client uses, with real JWT verification, tokens that
+// Package fakegithub is an in-process GitHub API for tests: the endpoints
+// the App client uses, with real JWT verification, tokens that
 // expire and can be revoked, pagination, and injectable faults. Its tokens
 // can be made the only credentials a fakeupstream.Server accepts.
 package fakegithub
@@ -59,6 +59,15 @@ type Server struct {
 	faults   []*Fault
 	calls    []Call
 	badJWTs  int
+	// contents are the issues, pull requests and releases by repository ID;
+	// storage is where release assets are downloaded from.
+	contents map[int64]*contents
+	storage  *httptest.Server
+	// renamed maps the names repositories had before UpdateRepo, in lower
+	// case, to their IDs.
+	renamed map[string]int64
+	// quota is what SetQuota set.
+	quota http.Header
 }
 
 // New starts a server that tells time by clk, which must be the clock the
@@ -72,10 +81,12 @@ func New(tb testing.TB, clk clock.Clock) *Server {
 	}
 	s := &Server{
 		tb: tb, clock: clk, key: k, lifetime: time.Hour,
-		installs: map[int64]*installation{}, tokens: map[string]*issuedToken{},
+		installs: map[int64]*installation{}, tokens: map[string]*issuedToken{}, renamed: map[string]int64{},
 	}
 	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = s.http.URL
+	s.storage = httptest.NewServer(http.HandlerFunc(s.serveStorage))
+	tb.Cleanup(s.storage.Close)
 	tb.Cleanup(func() {
 		s.http.CloseClientConnections()
 		s.http.Close()
@@ -138,7 +149,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		defer s.mu.Unlock()
 		s.calls = append(s.calls, Call{Endpoint: endpoint, Page: page, Status: rec.status})
 	}()
-	if endpoint == Repositories {
+	if endpoint == Repositories || strings.HasPrefix(endpoint, OneRepo) {
 		s.mu.Lock()
 		if t, ok := s.tokens[bearer(r)]; ok {
 			installID = t.installation
@@ -152,7 +163,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	rec.Header().Set("X-RateLimit-Remaining", strconv.Itoa(RateLimitRemaining))
+	s.reportQuota(rec.Header())
 	switch endpoint {
 	case App:
 		s.app(rec, r, f)
@@ -162,8 +173,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.createToken(rec, r, installID)
 	case Repositories:
 		s.listRepositories(rec, r, page, f)
-	default:
+	case "unknown":
 		writeJSON(rec, http.StatusNotFound, map[string]string{"message": "Not Found"})
+	default:
+		s.archive(rec, r, page)
 	}
 }
 
@@ -182,6 +195,9 @@ func route(r *http.Request) (endpoint string, installationID int64) {
 		if id, err := strconv.ParseInt(idText, 10, 64); err == nil {
 			return AccessTokens, id
 		}
+	}
+	if endpoint, _, _ := archiveRoute(r); endpoint != "" {
+		return endpoint, 0
 	}
 	return "unknown", 0
 }
@@ -297,12 +313,14 @@ func (s *Server) listInstallations(w http.ResponseWriter, r *http.Request, page 
 		ID          int64      `json:"id"`
 		Account     account    `json:"account"`
 		SuspendedAt *time.Time `json:"suspended_at"`
+
+		Permissions map[string]string `json:"permissions"`
 	}
 	s.mu.Lock()
 	all := make([]item, 0, len(s.order))
 	for _, id := range s.order {
 		inst := s.installs[id]
-		it := item{ID: id, Account: account{Login: inst.account}}
+		it := item{ID: id, Account: account{Login: inst.account}, Permissions: inst.permissions()}
 		if !inst.suspendedAt.IsZero() {
 			at := inst.suspendedAt
 			it.SuspendedAt = &at

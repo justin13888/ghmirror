@@ -116,7 +116,7 @@ func commands() []command {
 		{"check", "", "validate configuration, data directory and git; report", (*App).check},
 		{"refs-at", "<repo> <RFC3339>", "print the ref map of a repository as it was at a time", (*App).refsAt},
 		{"export", "<repo> --at <RFC3339>", "write a git bundle of that ref map to stdout", (*App).export},
-		{"app-manifest", "[--org <name>] [--name <app>] [--out <dir>] [--public] [--listen <addr>] [--allow-non-loopback] [--callback-url <url>] [--github-url <url>] [--github-api-url <url>]",
+		{"app-manifest", "[--org <name>] [--name <app>] [--out <dir>] [--public] [--issues] [--pulls] [--listen <addr>] [--allow-non-loopback] [--callback-url <url>] [--github-url <url>] [--github-api-url <url>]",
 			"create the GitHub App; writes its ID and private key", (*App).appManifest},
 		{"version", "", "print the version", (*App).version},
 	}

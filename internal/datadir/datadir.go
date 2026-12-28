@@ -39,6 +39,9 @@ type Layout struct {
 	Home string
 	// Repos holds <github-repo-id>.git.
 	Repos string
+	// Archive holds issues, pull requests and releases by repository ID; it
+	// is created with the first of them.
+	Archive string
 }
 
 // Paths computes the layout without touching the filesystem.
@@ -53,6 +56,7 @@ func Paths(root string) Layout {
 		Tmp:            filepath.Join(internal, "tmp"),
 		Home:           filepath.Join(internal, "home"),
 		Repos:          filepath.Join(root, "repos"),
+		Archive:        filepath.Join(root, "archive"),
 	}
 }
 

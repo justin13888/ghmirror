@@ -167,6 +167,9 @@ type mdLinks struct {
 	links links
 	rev   string
 	dir   string
+	// foreign: the text is not a file of the repository, so it has no
+	// relative links.
+	foreign bool
 }
 
 // resolve maps a link destination to where it may lead.
@@ -196,6 +199,9 @@ func (m mdLinks) resolve(dest string, image bool) (target string, remote, ok boo
 	}
 	if u.Host != "" {
 		return "https:" + dest, true, true // scheme-relative
+	}
+	if m.foreign {
+		return "", false, false
 	}
 	fragment := ""
 	if u.Fragment != "" && !image {

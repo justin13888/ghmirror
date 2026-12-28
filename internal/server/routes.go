@@ -91,7 +91,7 @@ func (s *Server) classify(r *http.Request) route {
 			page := web.Parse(p)
 			rt = route{
 				template: page.Template(), handler: s.pages,
-				streams: page.Kind == web.KindRaw || page.Kind == web.KindBundle,
+				streams: page.Kind == web.KindRaw || page.Kind == web.KindBundle || page.Kind == web.KindAsset,
 			}
 		}
 	}

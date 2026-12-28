@@ -27,13 +27,17 @@ type UsageBytes struct {
 	// archived history references.
 	LFS         int64
 	LFSRetained int64
+	// Archive is the issues, pull requests and releases; ArchiveRetained the
+	// part of it upstream has changed or deleted since.
+	Archive         int64
+	ArchiveRetained int64
 }
 
 // Git is the size of the repository directories.
 func (b UsageBytes) Git() int64 { return b.GitLive + b.GitRetained + b.GitOther }
 
 // Total is everything.
-func (b UsageBytes) Total() int64 { return b.Git() + b.LFS }
+func (b UsageBytes) Total() int64 { return b.Git() + b.LFS + b.Archive }
 
 // RepoUsage is the last measurement of a repository.
 type RepoUsage struct {
@@ -111,8 +115,8 @@ func (s *Store) Storage(ctx context.Context) (v Storage, ok bool, err error) {
 	return v, true, nil
 }
 
-// RecordUsage replaces the measurement of a repository. Its LFS figures are
-// left to SummariseUsage.
+// RecordUsage replaces the measurement of a repository. Its LFS and archive
+// figures are left to SummariseUsage.
 func (s *Store) RecordUsage(ctx context.Context, id int64, u RepoUsage, snapshots []SnapshotUsage) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
@@ -220,18 +224,25 @@ const (
 	storedRefs = `WITH refs AS (SELECT f.repo_id, f.oid, o.size, f.retained
 		FROM lfs_refs f JOIN lfs_objects o ON o.oid = f.oid AND o.size = f.size) `
 	insertSample = `INSERT INTO usage_samples
-		(scope, key, day, repos, git_live_bytes, git_retained_bytes, git_other_bytes, lfs_bytes, lfs_retained_bytes) `
+		(scope, key, day, repos, git_live_bytes, git_retained_bytes, git_other_bytes, archive_bytes, archive_retained_bytes, lfs_bytes, lfs_retained_bytes) `
 	updateSample = ` ON CONFLICT (scope, key, day) DO UPDATE SET repos = excluded.repos,
 		git_live_bytes = excluded.git_live_bytes, git_retained_bytes = excluded.git_retained_bytes,
-		git_other_bytes = excluded.git_other_bytes, lfs_bytes = excluded.lfs_bytes, lfs_retained_bytes = excluded.lfs_retained_bytes`
+		git_other_bytes = excluded.git_other_bytes, lfs_bytes = excluded.lfs_bytes, lfs_retained_bytes = excluded.lfs_retained_bytes,
+		archive_bytes = excluded.archive_bytes, archive_retained_bytes = excluded.archive_retained_bytes`
 	otherBytes = `max(u.disk_bytes - u.live_bytes - u.retained_bytes, 0)`
+	// archiveSums are the bytes of each repository's archive.
+	archiveSums = `SELECT repo_id, sum(bytes) AS bytes, sum(bytes * retained) AS retained FROM (
+			SELECT v.repo_id, v.bytes, v.superseded_at IS NOT NULL OR i.deleted_at IS NOT NULL AS retained
+				FROM archive_versions v JOIN archive_items i USING (repo_id, kind, number)
+			UNION ALL SELECT repo_id, size, gone_at IS NOT NULL FROM archive_assets WHERE stored_at IS NOT NULL)
+		GROUP BY repo_id`
 )
 
 // lfsSums are the LFS bytes of a repository or an organisation.
 type lfsSums struct{ all, shared, retained int64 }
 
 // SummariseUsage brings what is derived from the measurements up to date: the
-// LFS figures of each repository and today's samples. It returns the total.
+// LFS and archive figures of each repository and today's samples. It returns the total.
 // prune deletes the samples that are too old, and any of a later day; the
 // caller must be sure of the clock, because they cannot be made again.
 func (s *Store) SummariseUsage(ctx context.Context, now time.Time, prune bool) (UsageBytes, error) {
@@ -279,9 +290,17 @@ func (s *Store) SummariseUsage(ctx context.Context, now time.Time, prune bool) (
 				return err
 			}
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE repo_usage SET archive_bytes = 0, archive_retained_bytes = 0 WHERE archive_bytes != 0`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE repo_usage SET archive_bytes = a.bytes, archive_retained_bytes = a.retained
+			FROM (`+archiveSums+`) a WHERE a.repo_id = repo_usage.repo_id`); err != nil {
+			return err
+		}
 		// WHERE true: without it SQLite takes ON CONFLICT for a join.
 		if _, err := tx.ExecContext(ctx, insertSample+`
-			SELECT 'repo', CAST(u.repo_id AS TEXT), ?, 1, u.live_bytes, u.retained_bytes, `+otherBytes+`, u.lfs_bytes, u.lfs_retained_bytes
+			SELECT 'repo', CAST(u.repo_id AS TEXT), ?, 1, u.live_bytes, u.retained_bytes, `+otherBytes+`,
+				u.archive_bytes, u.archive_retained_bytes, u.lfs_bytes, u.lfs_retained_bytes
 			FROM repo_usage u WHERE true`+updateSample, day); err != nil {
 			return err
 		}
@@ -290,7 +309,8 @@ func (s *Store) SummariseUsage(ctx context.Context, now time.Time, prune bool) (
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, insertSample+`
-			SELECT 'org', `+ownerOf+`, ?, count(*), sum(u.live_bytes), sum(u.retained_bytes), sum(`+otherBytes+`), 0, 0
+			SELECT 'org', `+ownerOf+`, ?, count(*), sum(u.live_bytes), sum(u.retained_bytes), sum(`+otherBytes+`),
+				sum(u.archive_bytes), sum(u.archive_retained_bytes), 0, 0
 			FROM repo_usage u JOIN repos r ON r.id = u.repo_id GROUP BY 2`, day); err != nil {
 			return err
 		}
@@ -301,9 +321,10 @@ func (s *Store) SummariseUsage(ctx context.Context, now time.Time, prune bool) (
 			}
 		}
 		if err := tx.QueryRowContext(ctx, insertSample+`
-			SELECT 'all', '', ?, count(*), coalesce(sum(u.live_bytes), 0), coalesce(sum(u.retained_bytes), 0), coalesce(sum(`+otherBytes+`), 0), ?, ?
-			FROM repo_usage u WHERE true`+updateSample+` RETURNING git_live_bytes, git_retained_bytes, git_other_bytes`,
-			day, total.LFS, total.LFSRetained).Scan(&total.GitLive, &total.GitRetained, &total.GitOther); err != nil {
+			SELECT 'all', '', ?, count(*), coalesce(sum(u.live_bytes), 0), coalesce(sum(u.retained_bytes), 0), coalesce(sum(`+otherBytes+`), 0),
+				coalesce(sum(u.archive_bytes), 0), coalesce(sum(u.archive_retained_bytes), 0), ?, ?
+			FROM repo_usage u WHERE true`+updateSample+` RETURNING git_live_bytes, git_retained_bytes, git_other_bytes, archive_bytes, archive_retained_bytes`,
+			day, total.LFS, total.LFSRetained).Scan(&total.GitLive, &total.GitRetained, &total.GitOther, &total.Archive, &total.ArchiveRetained); err != nil {
 			return err
 		}
 		if !prune {

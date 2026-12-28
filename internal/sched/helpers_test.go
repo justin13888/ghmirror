@@ -21,6 +21,7 @@ import (
 
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/config"
 	"github.com/justin13888/ghmirror/internal/datadir"
@@ -76,6 +77,8 @@ type settings struct {
 	wait                    func(context.Context, time.Duration) error
 	// lfs turns LFS on, with these caps.
 	lfs *lfs.Options
+	// archive are the kinds of the archive to read.
+	archive []state.ArchiveKind
 }
 
 type env struct {
@@ -100,6 +103,7 @@ type env struct {
 	// lfsFree is what the probe of the LFS volume reports, out of 1 MiB.
 	lfsFree atomic.Uint64
 	lfs     *lfs.Mirror
+	archive *archive.Archive
 
 	state   *state.Store
 	mirrors *mirror.Store
@@ -195,6 +199,7 @@ func (e *env) start() {
 		e.startLFS(other)
 		passOpts.LFS = e.lfs
 	}
+	passOpts.Archive = e.startArchive(other)
 	if e.pass, err = retention.New(passOpts); err != nil {
 		e.t.Fatal(err)
 	}
@@ -203,7 +208,7 @@ func (e *env) start() {
 		e.t.Fatal(err)
 	}
 	if e.s, err = New(Options{
-		State: e.state, Mirrors: e.mirrors, GitHub: e.client, Guard: e.guard, Retention: e.pass, LFS: e.lfs, Filter: filter,
+		State: e.state, Mirrors: e.mirrors, GitHub: e.client, Guard: e.guard, Retention: e.pass, LFS: e.lfs, Archive: e.archive, Filter: filter,
 		PollInterval: poll, Workers: e.set.workers, HealthcheckPingURL: e.set.pingURL, Clock: e.clock,
 		Rand: func() float64 { return 0 }, Wait: e.set.wait,
 		Logger: obs.NewLogger(e.logs, slog.LevelDebug), Metrics: e.metrics, Tracer: e.trace.Tracer(),

@@ -116,7 +116,7 @@ func (f *manifestFlow) form(w http.ResponseWriter) {
 		Title: "Create the ghmirror GitHub App",
 		Lines: []string{
 			"The button sends the App's definition to " + f.githubURL + ", where you confirm it. " +
-				"The App is " + visibility + " and can only read repository contents and metadata.",
+				"The App is " + visibility + " and can only read repository " + f.readable() + ".",
 			"GitHub then sends you back to this page's server, which saves the App's ID and private key.",
 		},
 		Action:   f.newURL(),
@@ -271,4 +271,16 @@ Next steps:
   3. Run '%s check'.
 `, conv.HTMLURL, conv.ID, f.idPath, f.keyPath, install, conv.ID, AppKeyFile, include, program)
 	return err
+}
+
+// readable says what the App can read, as the confirmation page puts it.
+func (f *manifestFlow) readable() string {
+	what := []string{"contents"}
+	if f.issues {
+		what = append(what, "issues")
+	}
+	if f.pulls {
+		what = append(what, "pull requests")
+	}
+	return strings.Join(what, ", ") + " and metadata"
 }

@@ -53,6 +53,15 @@
         }
       }
     },
+    "archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "issues": {"type": "boolean", "description": "Archive issues; needs the App permission Issues."},
+        "pulls": {"type": "boolean", "description": "Archive pull requests; needs the App permission Pull requests."},
+        "releases": {"type": "boolean", "description": "Archive releases with their assets."}
+      }
+    },
     "logLevel": {"type": "string", "enum": ["", "debug", "info", "warn", "error"]},
     "healthcheckPingUrl": {"type": "string"},
     "otlp": {

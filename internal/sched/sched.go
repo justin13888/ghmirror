@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/github"
 	"github.com/justin13888/ghmirror/internal/lfs"
@@ -67,6 +68,9 @@ type Options struct {
 	// LFS mirrors the LFS objects of a repository after its sync; nil when
 	// that is off.
 	LFS *lfs.Mirror
+	// Archive reads the issues, pull requests and releases of a repository
+	// after its sync; nil: it does not.
+	Archive *archive.Archive
 	// Storage is what the storage pages show next to what is measured.
 	Storage StorageOptions
 	// Filter decides which listed repositories are mirrored.
@@ -99,6 +103,7 @@ type Scheduler struct {
 	guard   *retention.Guard
 	pass    *retention.Pass
 	lfs     *lfs.Mirror
+	archive *archive.Archive
 	storage StorageOptions
 	filter  Filter
 	poll    time.Duration
@@ -118,6 +123,9 @@ type Scheduler struct {
 	// fetched. They have their own: one large object must not keep other
 	// repositories from being synced.
 	lfsSem chan struct{}
+	// archiveSem holds one slot per repository whose issues, pull requests or
+	// releases are being read.
+	archiveSem chan struct{}
 	// usageSem holds the one measurement of a repository that may run.
 	usageSem chan struct{}
 	// summarising is held while the measurements are summed up.
@@ -134,6 +142,8 @@ type Scheduler struct {
 	// lfsInflight holds the repositories whose LFS objects are being, or
 	// wait to be, fetched.
 	lfsInflight map[int64]bool
+	// archiving is the same for issues, pull requests and releases.
+	archiving map[int64]bool
 	// usage is what is known of each repository's measurement, measuring
 	// holds the ones waiting for one or being measured.
 	usage     map[int64]*repoUsage
@@ -168,6 +178,9 @@ func New(opts Options) (*Scheduler, error) {
 		http: opts.HTTP, clock: opts.Clock, rand: opts.Rand, wait: opts.Wait,
 		log: opts.Logger, metrics: opts.Metrics, tracer: opts.Tracer,
 		lfs:         opts.LFS,
+		archive:     opts.Archive,
+		archiveSem:  make(chan struct{}, opts.Workers),
+		archiving:   map[int64]bool{},
 		storage:     opts.Storage,
 		sem:         make(chan struct{}, opts.Workers),
 		lfsSem:      make(chan struct{}, opts.Workers),
@@ -242,8 +255,8 @@ func (s *Scheduler) Run(ctx context.Context) error {
 }
 
 // Cycle runs one cycle and waits for everything it started: discovery, the
-// syncs it dispatched, their LFS objects, a retention pass if one was due, and
-// measuring what changed.
+// syncs it dispatched, their LFS objects, issues, pull requests and releases, a
+// retention pass if one was due, and measuring what changed.
 func (s *Scheduler) Cycle(ctx context.Context) CycleResult {
 	cctx, c := s.begin(ctx)
 	return s.conclude(cctx, c)

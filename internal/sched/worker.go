@@ -43,6 +43,7 @@ func (s *Scheduler) job(ctx context.Context, c *cycle, id int64) {
 			if !s.fetchLFS(ctx, c, id) {
 				s.measure(ctx, c, id, false)
 			}
+			s.readArchive(ctx, c, id)
 		}
 	case <-ctx.Done():
 	}

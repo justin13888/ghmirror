@@ -11,6 +11,7 @@ behind your own sign-in.
   kept for 365 days by default and can be browsed as snapshots.
 - A read-only web browser and `git clone` over HTTPS, behind your OIDC
   provider. Nothing to install on clients.
+- If you want: Git LFS objects, issues, pull requests, releases and their files.
 - One container, one volume, SQLite inside it. No other service.
 - Storage pages: what each organisation, repository and snapshot takes, and
   when retention frees it.
@@ -44,6 +45,7 @@ turn Webhook **Active** off, set these, then generate a private key.
 |---|---|
 | Contents | Read-only |
 | Metadata | Read-only |
+| Issues, Pull requests | Read-only, only to [archive them](#issues-pull-requests-and-releases) |
 
 ### Behind a published port
 
@@ -291,6 +293,9 @@ Under `values` of the HelmRelease. Everything else has a comment in
 | `persistence.storageClass` | cluster default | StorageClass of the volume |
 | `persistence.existingClaim` | none | Use this claim instead of one the chart makes |
 | `lfs.enabled` | `false` | Mirror [Git LFS objects](#git-lfs) too |
+| `archive.issues` | `false` | Archive [issues](#issues-pull-requests-and-releases) too |
+| `archive.pulls` | `false` | Archive pull requests too |
+| `archive.releases` | `false` | Archive releases and their files too |
 | `otlp.endpoint` | none | Send traces here (OTLP/HTTP), e.g. `http://otel-collector:4318` |
 
 ```yaml
@@ -335,6 +340,19 @@ same password.
 - An object is removed when `retention` has removed the last history that
   references it.
 
+### Issues, pull requests and releases
+
+With `archive.issues`, `archive.pulls` or `archive.releases` (compose:
+`GHM_ARCHIVE_ISSUES` and so on) a repository gets a tab for each.
+
+- Issues and pull requests need the App permission of that name:
+  `app-manifest --issues --pulls` asks for them. For an App you have, add them in
+  its settings and accept them on each installation. Releases need nothing more.
+- Changes show within about an hour, deletions within a day. What was edited or
+  deleted on GitHub stays readable for `retention`.
+- It all goes on the data volume. The first read of a big repository waits for
+  GitHub's API quota and can take hours.
+
 ### Upgrading from 0.1.0
 
 Chart 0.1.0 let the StatefulSet make the claim, so later charts refuse to
@@ -363,8 +381,8 @@ metric and alert, and what to do about each.
 
 ## Limits
 
-- Git data only. Not mirrored: [wikis](https://github.com/justin13888/ghmirror/issues/14),
-  [issues, pull requests and releases](https://github.com/justin13888/ghmirror/issues/17).
+- Not mirrored: [wikis](https://github.com/justin13888/ghmirror/issues/14), and of
+  issues and pull requests the event timeline and attached images.
 - GitHub only: [no other hosts](https://github.com/justin13888/ghmirror/issues/16).
 - One replica. The chart enforces it; a second would only serve read-only.
 - The volume must be block storage with working file locks, not NFS.

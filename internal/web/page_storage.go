@@ -42,7 +42,10 @@ type storageView struct {
 	Largest  []storageRow
 	Orgs     []storageRow
 	LFS      bool
-	Pager    pagerView
+	// Archive: there is something of issues, pull requests and releases.
+	Archive bool
+	Legend  []legendItem
+	Pager   pagerView
 }
 
 type pagerView struct {
@@ -93,7 +96,8 @@ func (h *Handler) storageOverview(ctx context.Context, n int) (v storageView, er
 		now = history[len(history)-1].UsageBytes
 	}
 	v.Measured = measured > 0 && len(history) > 0
-	v.LFS = storage.LFS || now.LFS > 0
+	v.LFS, v.Archive = storage.LFS || now.LFS > 0, now.Archive > 0
+	v.Legend = usageLegend(v.LFS, v.Archive)
 	if known {
 		for _, vol := range storage.Volumes {
 			v.Meters = append(v.Meters, volumeMeter(vol, now, len(storage.Volumes) > 1))

@@ -17,8 +17,17 @@ discovery re-adopts existing `repos/<id>.git` directories.
   `disk`, `error`), last_error, fail_count, next_attempt_at.
 - `lfs_repos`: how far each repository's history has been searched for LFS
   pointers, and the last error, fail_count and next_attempt_at of its fetches.
+- `archive_syncs`: for each repository and kind (`issue`, `pull`, `release`) when
+  it was last tried, read and read to the end, and the last error.
+- `archive_items`: the issues, pull requests and releases: title, state, author,
+  times, numbers of comments, current version, when it was found deleted.
+- `archive_versions`: each version kept of them: when it was fetched, when it was
+  replaced, and its size.
+- `archive_assets`: the assets of releases: name, size, when it was stored, when
+  it was found gone, last_error.
 - `repo_usage`: the last measurement of each repository: live, retained and
-  other git bytes, when, and of which refs and objects.
+  other git bytes, when, and of which refs and objects; and the live and retained
+  bytes of its issues, pull requests and releases, summed from the tables above.
 - `repo_snapshots`: for each of its newest snapshots the git and LFS bytes it
   references, those it alone holds, and when it was archived.
 - `usage_samples`: one row a day (UTC) for everything, each owner and each
@@ -40,7 +49,8 @@ between them, none is. A measurement that fails is logged and counted, and
 keeps neither syncs nor other repositories from going on.
 
 At startup `lfs_objects` is made to agree with the LFS directory: an object
-whose file is gone is fetched again, and a file without a row gets one.
+whose file is gone is fetched again, and a file without a row gets one. The
+`archive_*` tables of a repository are rebuilt from its files when it has none.
 
 Migrations are embedded and applied at start. Only the process holding
 `<data>/.ghmirror/lock` syncs, maintains or prunes; a second process serves

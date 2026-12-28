@@ -37,7 +37,8 @@
 <a href="{{.Links.Commits ""}}"{{if eq $.Tab "commits"}} class="active"{{end}}>Commits</a>
 <a href="{{.Links.Refs}}"{{if eq $.Tab "refs"}} class="active"{{end}}>Branches and tags</a>
 <a href="{{.Links.History}}"{{if eq $.Tab "history"}} class="active"{{end}}>History</a>
-<a href="{{.Links.Storage}}"{{if eq $.Tab "storage"}} class="active"{{end}}>Storage</a>
+{{range .Archive}}<a href="{{$.Repo.Links.Archive .Keyword}}"{{if eq $.Tab .Keyword}} class="active"{{end}}>{{.Title}}</a>
+{{end}}<a href="{{.Links.Storage}}"{{if eq $.Tab "storage"}} class="active"{{end}}>Storage</a>
 </nav>{{end}}
 </div>{{end}}
 {{template "content" .}}
@@ -100,7 +101,7 @@
 <tbody>{{range .}}<tr><td>{{if .Class}}<span class="key {{.Class}}"></span>{{end}}{{.Name}}{{if .Note}} <span class="muted">{{.Note}}</span>{{end}}</td><td class="num">{{.Size}}</td></tr>
 {{end}}</tbody></table>{{end}}
 
-{{define "storagelegend"}}<ul class="legend"><li><span class="key s-live"></span>Live git history</li><li><span class="key s-retained"></span>Retained git history</li>{{if .}}<li><span class="key s-lfs"></span>Git LFS</li>{{end}}<li><span class="key s-other"></span>Git overhead</li></ul>{{end}}
+
 
 {{define "trend"}}<section class="card">
 <h2>Growth</h2>
@@ -109,19 +110,19 @@
 {{else}}<p class="muted">There is one sample a day. The chart starts with the second.</p>{{end}}
 <details><summary>Show as a table</summary>
 <div class="scroll" role="region" aria-label="Storage used by day" tabindex="0"><table class="list stack">
-<thead><tr><th>Day (UTC)</th><th class="num">Total</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Overhead</th></tr></thead>
-<tbody>{{$lfs := .LFS}}{{range .Rows}}<tr><td class="when">{{.Day}}</td><td class="num" data-label="Total">{{.Total}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td>{{if $lfs}}<td class="num" data-label="Git LFS">{{.LFS}}</td>{{end}}<td class="num" data-label="Overhead">{{.Other}}</td></tr>
+<thead><tr><th>Day (UTC)</th><th class="num">Total</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Overhead</th>{{if .Archive}}<th class="num">Issues, PRs, releases</th>{{end}}</tr></thead>
+<tbody>{{$lfs := .LFS}}{{$archive := .Archive}}{{range .Rows}}<tr><td class="when">{{.Day}}</td><td class="num" data-label="Total">{{.Total}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td>{{if $lfs}}<td class="num" data-label="Git LFS">{{.LFS}}</td>{{end}}<td class="num" data-label="Overhead">{{.Other}}</td>{{if $archive}}<td class="num" data-label="Issues, PRs, releases">{{.Archive}}</td>{{end}}</tr>
 {{end}}</tbody></table></div></details>
 </section>{{end}}
 
 {{define "storagerows"}}<div class="scroll" role="region" aria-label="Repositories by size" tabindex="0"><table class="list storage stack">
-<thead><tr><th>Repository</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th><th class="num">Git LFS</th><th class="num">Shared LFS</th><th class="num">Overhead</th><th>Last 30 days</th></tr></thead>
+<thead><tr><th>Repository</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th><th class="num">Git LFS</th><th class="num">Shared LFS</th><th class="num">Overhead</th><th class="num">Issues, PRs, releases</th><th>Last 30 days</th></tr></thead>
 <tbody>{{range .}}<tr>
 <td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if ne .Status "ok"}} <span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}</td>
-<td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td><td class="num" data-label="Git LFS">{{.LFS}}</td><td class="num" data-label="Shared LFS">{{if .Shared}}{{.Shared}}{{else}}–{{end}}</td><td class="num" data-label="Overhead">{{.Other}}</td>
+<td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td><td class="num" data-label="Git LFS">{{.LFS}}</td><td class="num" data-label="Shared LFS">{{if .Shared}}{{.Shared}}{{else}}–{{end}}</td><td class="num" data-label="Overhead">{{.Other}}</td><td class="num" data-label="Issues, PRs, releases">{{.Archive}}</td>
 <td class="trend" data-label="Last 30 days">{{if .Spark}}{{.Spark}} <span>{{.Change}}</span>{{else}}<span class="muted">one day so far</span>{{end}}</td>
 </tr>
-{{else}}<tr><td class="muted" colspan="9">There are no more.</td></tr>
+{{else}}<tr><td class="muted" colspan="10">There are no more.</td></tr>
 {{end}}</tbody></table></div>{{end}}
 
 {{define "sizepager"}}{{if or .PrevURL .NextURL}}<nav class="pager">
@@ -129,3 +130,14 @@
 <span class="muted">page {{.Page}}</span>
 {{if .NextURL}}<a href="{{.NextURL}}" rel="next">Next</a>{{end}}
 </nav>{{end}}{{end}}
+
+{{define "author"}}{{if .}}{{.}}{{else}}<span class="muted">a deleted account</span>{{end}}{{end}}
+
+{{define "prose"}}{{if .HTML}}<div class="markdown">{{.HTML}}</div>{{else if .Text}}<pre class="plain">{{.Text}}</pre>{{else}}<p class="muted">No text.</p>{{end}}{{end}}
+
+{{define "archivedhead"}}<p class="muted"><a href="{{.ListURL}}">{{.Page.Title}}</a> · read from GitHub {{template "time" .Fetched}}{{if .Upstream}} · <a href="{{.Upstream}}" rel="noreferrer">on GitHub</a>{{end}}</p>
+{{if .DeletedAt.ISO}}<p class="notice">Deleted on GitHub; noticed {{template "time" .DeletedAt}}. This copy is kept for the retention window.</p>{{end}}
+{{if .Superseded}}<p class="notice">This is an older version. It has been edited since.</p>{{end}}
+{{if gt (len .Versions) 1}}<details><summary>{{len .Versions}} versions</summary><ul>{{range .Versions}}
+<li>{{if .Active}}<strong>{{.Taken.Abs}}</strong>{{else}}<a href="{{.URL}}">{{.Taken.Abs}}</a>{{end}}</li>{{end}}
+</ul></details>{{end}}{{end}}

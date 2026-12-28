@@ -29,6 +29,10 @@ lfs:
     enabled: true
     size: 500Gi
     storageClass: bulk-hdd
+archive:
+  issues: true
+  pulls: true
+  releases: true
 logLevel: debug
 healthcheckPingUrl: https://hc.example.com/ping/abc
 otlp:

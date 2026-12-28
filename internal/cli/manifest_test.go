@@ -221,6 +221,29 @@ func TestAppManifestFlow(t *testing.T) {
 	}
 }
 
+// The App asks for no more than it is told to.
+func TestAppManifestArchivePermissions(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want map[string]string
+		text string
+	}{
+		{[]string{"--issues"}, map[string]string{"contents": "read", "metadata": "read", "issues": "read"}, "contents, issues and metadata"},
+		{[]string{"--issues", "--pulls"}, map[string]string{"contents": "read", "metadata": "read", "issues": "read", "pull_requests": "read"}, "contents, issues, pull requests and metadata"},
+	} {
+		m := startManifest(t, nil, tc.args...)
+		_, manifest, page := m.form(m.localURL())
+		var got struct {
+			Permissions map[string]string `json:"default_permissions"`
+		}
+		if err := json.Unmarshal([]byte(manifest), &got); err != nil || !reflect.DeepEqual(got.Permissions, tc.want) || !strings.Contains(page, tc.text) {
+			t.Errorf("%v: %v, %v\n%s", tc.args, got.Permissions, err, page)
+		}
+		m.cancel()
+		m.wait()
+	}
+}
+
 // A redirect whose state is not ours exchanges nothing and does not end the
 // flow; the command keeps waiting until it is interrupted.
 func TestAppManifestWrongState(t *testing.T) {

@@ -140,6 +140,7 @@ func TestMetricsCatalog(t *testing.T) {
 	m.Writer.Set(1)
 	touchSync(m)
 	touchLFS(m)
+	touchArchive(m)
 	families, err := m.Registry().Gather()
 	if err != nil {
 		t.Fatal(err)

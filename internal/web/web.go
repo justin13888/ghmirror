@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/mirror"
 	"github.com/justin13888/ghmirror/internal/obs"
@@ -92,6 +93,9 @@ type Options struct {
 	// LFS says that LFS objects are mirrored; the pages mention them only
 	// then.
 	LFS bool
+	// Archive holds what is archived of issues, pull requests and releases;
+	// nil shows none.
+	Archive *archive.Dir
 	// Viewer returns the signed-in user of a request, if any.
 	Viewer func(*http.Request) (Viewer, bool)
 	// RenderBudget is how long a page waits for a README to be rendered
@@ -111,6 +115,7 @@ type Handler struct {
 	mirror    *mirror.Store
 	status    StatusSource
 	lfs       bool
+	archive   *archive.Dir
 	viewer    func(*http.Request) (Viewer, bool)
 	clock     clock.Clock
 	log       *slog.Logger
@@ -140,7 +145,7 @@ func New(opts Options) (*Handler, error) {
 	}
 	h := &Handler{
 		publicURL: strings.TrimSuffix(opts.PublicURL, "/"),
-		state:     opts.State, mirror: opts.Mirror, status: opts.Status, lfs: opts.LFS, viewer: opts.Viewer,
+		state:     opts.State, mirror: opts.Mirror, status: opts.Status, lfs: opts.LFS, archive: opts.Archive, viewer: opts.Viewer,
 		clock: opts.Clock, log: opts.Logger, pages: pages,
 		bundles:   make(chan struct{}, maxConcurrentBundles),
 		pageSlots: make(chan struct{}, maxConcurrentPages), downloads: make(chan struct{}, maxConcurrentDownloads),
@@ -225,7 +230,7 @@ func (h *Handler) repoRoute(w http.ResponseWriter, r *http.Request, route Route)
 	// Bundles have their own, smaller, bound.
 	if route.Kind != KindBundle {
 		slots := h.pageSlots
-		if route.Kind == KindRaw {
+		if route.Kind == KindRaw || route.Kind == KindAsset {
 			slots = h.downloads
 		}
 		if !h.acquire(w, r, slots) {
@@ -254,6 +259,12 @@ func (h *Handler) repoRoute(w http.ResponseWriter, r *http.Request, route Route)
 		h.bundle(w, r, rc)
 	case KindStorageRepo:
 		h.storageRepo(w, r, rc)
+	case KindIssues, KindPulls, KindReleases:
+		h.archiveList(w, r, rc, archivePages[route.Kind])
+	case KindIssue, KindPull, KindRelease:
+		h.archiveItem(w, r, rc, archivePages[route.Kind-1], route.Rest)
+	case KindAsset:
+		h.asset(w, r, rc, route.Rest)
 	default:
 		h.notFound(w, r)
 	}
@@ -288,6 +299,9 @@ type repoCtx struct {
 	row   state.Repo
 	repo  *mirror.Repo
 	links links
+	// archived is how the reads of issues, pull requests and releases went;
+	// a kind that was never read is not in it.
+	archived []state.ArchiveSync
 }
 
 // load resolves a repository reference. When it reports false the response
@@ -324,6 +338,12 @@ func (h *Handler) load(w http.ResponseWriter, r *http.Request, ref string, rende
 	}
 	if mirrored {
 		rc.repo = repo
+	}
+	if h.archive != nil {
+		if rc.archived, err = h.state.ArchiveSyncs(r.Context(), row.ID); err != nil {
+			h.internal(w, r, "read the state of the archive", err)
+			return nil, false
+		}
 	}
 	return rc, true
 }

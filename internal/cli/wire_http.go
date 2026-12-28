@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/auth"
 	"github.com/justin13888/ghmirror/internal/config"
 	"github.com/justin13888/ghmirror/internal/lfs"
@@ -48,7 +49,8 @@ func wirePublic(c *Components, scheduler *sched.Scheduler) error {
 		PublicURL: cfg.PublicURL, OIDCIssuer: cfg.OIDCIssuer, OIDCClientID: cfg.OIDCClientID, OIDCClientSecret: secret, OIDCClientKey: clientKey,
 		OIDCMachineAudience: cfg.OIDCMachineAudience,
 		SessionKey:          key, State: c.State, Mirror: c.Mirrors, Git: c.Git, TmpDir: c.Layout.Tmp,
-		Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
+		Archive: archive.NewDir(c.Layout.Archive, c.Layout.Tmp),
+		Clock:   c.Clock, Logger: c.Logger, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
 	}
 	if c.LFS != nil {
 		opts.LFS = lfs.NewReader(c.State, c.LFS)

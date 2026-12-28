@@ -30,7 +30,8 @@ var (
 	retainedSeries = series{"s-retained", "Retained git history", func(b state.UsageBytes) int64 { return b.GitRetained }}
 	lfsSeries      = series{"s-lfs", "Git LFS", func(b state.UsageBytes) int64 { return b.LFS }}
 	otherSeries    = series{"s-other", "Git overhead", func(b state.UsageBytes) int64 { return b.GitOther }}
-	usageSeries    = []series{liveSeries, retainedSeries, lfsSeries, otherSeries}
+	archiveSeries  = series{"s-archive", "Issues, pull requests, releases", func(b state.UsageBytes) int64 { return b.Archive }}
+	usageSeries    = []series{liveSeries, retainedSeries, lfsSeries, otherSeries, archiveSeries}
 )
 
 // svgWriter builds SVG. Text goes in through text and title only, which

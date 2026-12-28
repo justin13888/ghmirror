@@ -1,0 +1,18 @@
+{{define "content"}}{{with .Data}}
+<h2>{{.Page.Title}}</h2>
+<p class="muted">As they were on GitHub when last read, {{template "time" .SyncedAt}}.{{if .Filters}} Show {{range $i, $f := .Filters}}{{if $i}}, {{end}}{{if $f.Active}}<strong>{{$f.Name}}</strong>{{else}}<a href="{{$f.URL}}">{{$f.Name}}</a>{{end}}{{end}}.{{end}}</p>
+{{if .LastError}}<p class="error">The last read failed: {{.LastError}}</p>{{end}}
+{{if .Rows}}<div class="scroll" role="region" aria-label="{{.Page.Title}}" tabindex="0"><table class="list threads">
+<thead><tr><th>Title</th><th>State</th><th>Author</th><th>Created</th><th>Last change</th><th class="num">Comments</th></tr></thead>
+<tbody>{{range .Rows}}<tr>
+<td class="name">{{if .Number}}<span class="muted">#{{.Number}}</span> {{end}}<a href="{{.URL}}">{{.Title}}</a>{{if .Deleted}} <span class="badge change-deleted">deleted upstream</span>{{end}}</td>
+<td><span class="badge">{{.State}}</span></td>
+<td>{{template "author" .Author}}</td>
+<td class="when">{{template "time" .Created}}</td>
+<td class="when">{{template "time" .Updated}}</td>
+<td class="num">{{.Comments}}</td>
+</tr>
+{{end}}</tbody></table></div>
+{{else}}<p class="notice">There are none here.</p>{{end}}
+{{template "sizepager" .Pager}}
+{{end}}{{end}}

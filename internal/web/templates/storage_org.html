@@ -5,7 +5,7 @@
 {{template "tiles" .Tiles}}
 {{template "trend" .Trend}}
 <h2>Repositories by size</h2>
-{{template "storagelegend" .LFS}}
+{{template "legend" .Legend}}
 {{template "storagerows" .Repos}}
 {{template "sizepager" .Pager}}
 {{if .LFS}}<p class="muted">Shared is the part of a repository's Git LFS objects that other repositories reference too. It is stored once, and counts once in the totals of the organisation.</p>{{end}}

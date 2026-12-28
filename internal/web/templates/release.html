@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Data}}
+{{template "archivedhead" .}}
+<h2>{{if .Name}}{{.Name}}{{else}}{{.Tag}}{{end}}</h2>
+<p><span class="badge">{{.Tag}}</span>{{if .Prerelease}} <span class="badge">pre-release</span>{{end}} <span class="muted">published by {{template "author" .Author}} {{template "time" .Published}}</span></p>
+<section class="card said">{{template "prose" .Body}}</section>
+<h3>Assets</h3>
+{{if .Files}}<div class="scroll" role="region" aria-label="Assets" tabindex="0"><table class="list">
+<thead><tr><th>File</th><th class="num">Size</th><th>Digest</th></tr></thead>
+<tbody>{{range .Files}}<tr>
+<td class="name">{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Label}} <span class="muted">{{.Label}}</span>{{end}}{{if .Notice}} <span class="muted">({{.Notice}})</span>{{end}}</td>
+<td class="num">{{.Size}}</td><td><code>{{.Digest}}</code></td>
+</tr>
+{{end}}</tbody></table></div>
+{{else}}<p class="muted">This release has no files of its own. Its source is the tag <code>{{.Tag}}</code>.</p>{{end}}
+{{end}}{{end}}

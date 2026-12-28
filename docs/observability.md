@@ -76,6 +76,7 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_retention_removed_repo_bytes_total` | counter | | Disk bytes freed by removing repositories past the retention window. |
 | `ghmirror_storage_git_bytes` | gauge | `kind` | Disk bytes of the mirrored repositories by kind: live history, retained (only archived history reaches it) and other (indexes, snapshot logs, objects not yet cleaned up). |
 | `ghmirror_storage_lfs_bytes` | gauge | `kind` | Bytes of the stored Git LFS objects by kind: live, and retained (only archived history references them). Each object counts once. |
+| `ghmirror_storage_archive_bytes` | gauge | `kind` | Bytes of the archived issues, pull requests and releases by kind: live, and retained (upstream has changed or deleted them). |
 | `ghmirror_storage_measurements_total` | counter | `outcome` | Measurements of what a repository takes on disk by outcome (ok, error). |
 | `ghmirror_storage_unmeasured_repos` | gauge | | Mirrored repositories whose disk usage has not been measured yet; the storage metrics leave them out. |
 | `ghmirror_auth_failures_total` | counter | `kind` | Refused authentication attempts by kind (callback, credential, session, csrf, rate_limited). |
@@ -98,7 +99,15 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_lfs_disk_total_bytes` | gauge | | Capacity of the volume of the Git LFS objects in bytes, as its guard last measured it. |
 | `ghmirror_lfs_disk_probe_errors_total` | counter | | Failed attempts to measure the volume of the Git LFS objects. |
 | `ghmirror_lfs_requests_total` | counter | `operation`, `outcome` | Requests of Git LFS clients by operation (batch, download) and outcome (ok, not_found, refused, unsynced, busy, canceled, error). |
+| `ghmirror_archive_syncs_total` | counter | `kind`, `outcome` | Reads of a repository's issues, pull requests or releases by kind (issue, pull, release) and outcome (ok, error, canceled: cut short by a shutdown or GitHub's rate limit). |
+| `ghmirror_archive_versions_total` | counter | `kind` | Versions of issues, pull requests and releases stored by kind (issue, pull, release). |
+| `ghmirror_archive_asset_bytes_total` | counter | | Bytes of release assets fetched and stored. |
+| `ghmirror_archive_removed_bytes_total` | counter | | Bytes freed by removing archived versions and release assets past the retention window. |
 
+The `ghmirror_archive_*` metrics stay absent or at zero while every
+`GHM_ARCHIVE_*` is off. There is no alert on them: a repository's page says why
+its last read failed, and
+`increase(ghmirror_archive_syncs_total{outcome="error"}[1d]) > 0` finds that any did.
 The `ghmirror_lfs_*` metrics stay at zero or absent while `GHM_LFS` is off.
 The `ghmirror_storage_*` metrics are set by the process that mirrors, after
 each sync cycle; a repository is measured at most once an hour. The storage

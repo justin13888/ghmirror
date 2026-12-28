@@ -127,22 +127,37 @@ func (c *Client) Repositories(ctx context.Context, installationID int64) ([]Repo
 	return out, nil
 }
 
-// repositoryPage fetches one page with the installation token. A 401 means
-// the token was revoked or expired early: it is replaced once and the page
-// retried once. The token in use afterwards is returned.
+// Features is what a repository is, and has turned on.
+type Features struct {
+	ID            int64
+	Issues, Pulls bool
+}
+
+// Features asks for a repository by its name. One that was renamed is an
+// error like any other that is not there.
+func (c *Client) Features(ctx context.Context, r RepoRef) (Features, error) {
+	res, err := c.repoCall(ctx, r, epRepo, 0, "")
+	if err != nil {
+		return Features{}, err
+	}
+	var raw struct {
+		ID     int64 `json:"id"`
+		Issues *bool `json:"has_issues"`
+		Pulls  *bool `json:"has_pull_requests"` // not every GitHub Enterprise Server has it
+	}
+	if err := json.Unmarshal(res.body, &raw); err != nil {
+		return Features{}, fmt.Errorf("github: %s: decode: %w", epRepo, err)
+	}
+	if raw.ID <= 0 || raw.Issues == nil {
+		return Features{}, fmt.Errorf("github: %s: id or has_issues is missing", epRepo)
+	}
+	return Features{ID: raw.ID, Issues: *raw.Issues, Pulls: raw.Pulls == nil || *raw.Pulls}, nil
+}
+
+// repositoryPage fetches one page with the installation token. The token in
+// use afterwards is returned.
 func (c *Client) repositoryPage(ctx context.Context, installationID int64, tok string, page int) (reply, string, error) {
-	in := call{
-		method: http.MethodGet, endpoint: epRepositories, path: epRepositories + pageQuery(page),
-		bearer: tok, scope: ScopeInstallation(installationID),
-	}
-	res, err := c.do(ctx, in)
-	if !isStatus(err, http.StatusUnauthorized) {
-		return res, tok, err
-	}
-	if tok, err = c.RefreshToken(ctx, installationID, tok); err != nil {
-		return reply{}, "", err
-	}
-	in.bearer = tok
-	res, err = c.do(ctx, in)
-	return res, tok, err
+	return c.installationCall(ctx, installationID, call{
+		method: http.MethodGet, endpoint: epRepositories, path: epRepositories + pageQuery(page), bearer: tok,
+	})
 }

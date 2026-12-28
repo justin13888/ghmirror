@@ -48,6 +48,13 @@ func examples(e *env) map[string][]example {
 		"/{repo}/-/refs":               get("/Acme/Widget/-/refs"),
 		"/{repo}/-/history":            get("/Acme/Widget/-/history"),
 		"/{repo}/-/snapshot/{unix-ts}": get("/Acme/Widget/-/snapshot/1767225610"),
+		"/{repo}/-/issues":             get("/Acme/Widget/-/issues", "/Acme/Widget/-/issues?state=open"),
+		"/{repo}/-/issues/{number}":    get("/Acme/Widget/-/issues/1", "/Acme/Widget/-/issues/1?version=1"),
+		"/{repo}/-/pulls":              get("/Acme/Widget/-/pulls"),
+		"/{repo}/-/pulls/{number}":     get("/Acme/Widget/-/pulls/2"),
+		"/{repo}/-/releases":           get("/Acme/Widget/-/releases"),
+		"/{repo}/-/releases/{id}":      get("/Acme/Widget/-/releases/5"),
+		"/{repo}/-/asset/{id}":         get("/Acme/Widget/-/asset/51"),
 		"/{repo}/-/bundle":             get("/Acme/Widget/-/bundle?at=2026-01-01T00:00:10Z"),
 		// Not the stylesheet and not a sign-in route, whatever they look like.
 		"other": get("/static/", "/static/../Acme/Widget", "/static/style.css/../../Acme/Widget/-/raw/main/README.md",
