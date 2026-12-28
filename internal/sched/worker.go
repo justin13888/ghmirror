@@ -40,7 +40,9 @@ func (s *Scheduler) job(ctx context.Context, c *cycle, id int64) {
 		outcome = s.syncRepo(ctx, c, id)
 		<-s.sem
 		if outcome == outcomeOK {
-			s.fetchLFS(ctx, c, id)
+			if !s.fetchLFS(ctx, c, id) {
+				s.measure(ctx, c, id, false)
+			}
 		}
 	case <-ctx.Done():
 	}
@@ -104,6 +106,7 @@ func (s *Scheduler) syncOnce(ctx context.Context, log *slog.Logger, id int64) (r
 		return false, outcomeError
 	}
 	if res.Changed {
+		s.usageStale(id)
 		s.maintain(ctx, log, m)
 	}
 	size, err := m.Size()

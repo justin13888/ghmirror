@@ -53,9 +53,9 @@ type cycle struct {
 	span  trace.Span
 	// wg counts the work this cycle started.
 	wg sync.WaitGroup
-	// lfs counts the LFS fetches it started. They are not part of the
-	// cycle: it is finished when the git data is mirrored.
-	lfs          sync.WaitGroup
+	// after counts the LFS fetches and measurements it started. They are
+	// not part of the cycle: it is finished when the git data is mirrored.
+	after        sync.WaitGroup
 	paused       string
 	discoveryErr error
 	dispatched   int
@@ -182,6 +182,7 @@ func (s *Scheduler) retain(ctx context.Context, c *cycle) {
 		if _, err := s.pass.ExpireArchives(ctx); err != nil && ctx.Err() == nil {
 			c.log.ErrorContext(ctx, "retention pass had failures", "error", err.Error())
 		}
+		s.measureAll(ctx, c)
 	})
 }
 
