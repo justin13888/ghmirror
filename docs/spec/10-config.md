@@ -16,6 +16,7 @@ variables are errors.
 | `GHM_OIDC_CLIENT_ID` | yes | |
 | `GHM_OIDC_CLIENT_SECRET_FILE` | exactly one of these two | |
 | `GHM_OIDC_CLIENT_KEY_FILE` | exactly one of these two | |
+| `GHM_OIDC_MACHINE_AUDIENCE` | no | unset: machine tokens are refused |
 | `GHM_DATA_DIR` | no | `/data` |
 | `GHM_INCLUDE` / `GHM_EXCLUDE` | no | `*/*` / empty (comma-separated globs) |
 | `GHM_SKIP_ARCHIVED` / `GHM_SKIP_FORKS` | no | `false` |
@@ -30,6 +31,8 @@ variables are errors.
 
 `GHM_OIDC_CLIENT_KEY_FILE` names an Ed25519 private key in PKCS #8 PEM and
 turns strict mode on (section 7). Setting both files, or neither, is an error.
+`GHM_OIDC_MACHINE_AUDIENCE` is one audience, compared exactly; access tokens
+the issuer made for it work as a git password (section 7).
 
 Value formats: durations are Go durations with an optional leading day count
 (`90s`, `2m`, `365d`, `1d12h`); `GHM_RETENTION` also accepts `forever`;

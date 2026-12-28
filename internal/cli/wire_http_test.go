@@ -243,3 +243,27 @@ func TestServeChecksTheProviderForAClientKey(t *testing.T) {
 		}
 	}
 }
+
+// With machine tokens on, `check` says where the provider is asked about
+// them, and `check` and `serve` refuse one that cannot be asked.
+func TestMachineTokensNeedIntrospection(t *testing.T) {
+	gh := fakegithub.New(t, clock.System{})
+	idp := fakeoidc.New(t)
+	environ := githubEnviron(gh, t.TempDir(), "GHM_OIDC_ISSUER="+idp.URL, "GHM_OIDC_CLIENT_ID="+idp.ClientID,
+		"GHM_OIDC_CLIENT_SECRET_FILE="+idp.ClientSecretFile(t), "GHM_OIDC_MACHINE_AUDIENCE=ghmirror-machines")
+	code, out, _ := runMain(t, environ, "check")
+	for _, line := range []string{"introspection endpoint " + idp.URL + "/introspect", "machine token audience ghmirror-machines"} {
+		if code != ExitOK || !strings.Contains(out, line) {
+			t.Errorf("exit %d, the report lacks %q:\n%s", code, line, out)
+		}
+	}
+	idp.SetIntrospectionFaults(fakeoidc.IntrospectionFaults{Missing: true})
+	code, out, _ = runMain(t, environ, "check")
+	if status, detail := reportLine(t, out, CheckOIDC); code != ExitFailure || status != "FAIL" || !strings.Contains(detail, "introspection_endpoint") {
+		t.Errorf("without introspection: exit %d, %s %q", code, status, detail)
+	}
+	s := startServe(t, environ, wireServe, nil)
+	if code := s.wait(); code != ExitFailure || !strings.Contains(s.stderr.String(), "what machine tokens need: introspection_endpoint") {
+		t.Errorf("serve without introspection: exit %d\n%s", code, s.stderr.String())
+	}
+}

@@ -45,7 +45,8 @@ func wirePublic(c *Components, scheduler *sched.Scheduler) error {
 	}
 	opts := server.Options{
 		PublicURL: cfg.PublicURL, OIDCIssuer: cfg.OIDCIssuer, OIDCClientID: cfg.OIDCClientID, OIDCClientSecret: secret, OIDCClientKey: clientKey,
-		SessionKey: key, State: c.State, Mirror: c.Mirrors, Git: c.Git, TmpDir: c.Layout.Tmp,
+		OIDCMachineAudience: cfg.OIDCMachineAudience,
+		SessionKey:          key, State: c.State, Mirror: c.Mirrors, Git: c.Git, TmpDir: c.Layout.Tmp,
 		Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
 	}
 	if scheduler != nil {
@@ -59,7 +60,7 @@ func wirePublic(c *Components, scheduler *sched.Scheduler) error {
 	}
 	p := &publicServer{addr: cfg.HTTPAddr, handler: handler, log: c.Logger.With("service", PublicService)}
 	start := p.Listen
-	if clientKey != nil {
+	if clientKey != nil || cfg.OIDCMachineAudience != "" {
 		start = func(ctx context.Context) error {
 			if err := checkProvider(ctx, handler.Auth(), p.log); err != nil {
 				return err
@@ -88,18 +89,19 @@ func clientProof(cfg *config.Config) (string, *auth.ClientKey, error) {
 const providerCheckTimeout = 5 * time.Second
 
 // checkProvider refuses to start against a provider whose metadata shows
-// that it cannot work with the client key. One that does not answer stops
-// neither mirroring nor readers who are signed in: it is checked again at
-// the first sign-in.
+// that it cannot work with the client key, or be asked about machine tokens
+// when those are on. One that does not answer stops neither mirroring nor
+// readers who are signed in: it is checked again at the first sign-in or
+// machine token.
 func checkProvider(ctx context.Context, a *auth.Auth, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, providerCheckTimeout)
 	defer cancel()
 	err := a.Discover(ctx)
-	if errors.Is(err, auth.ErrUnsupportedProvider) {
+	if errors.Is(err, auth.ErrUnsupportedProvider) || errors.Is(err, auth.ErrNoIntrospection) {
 		return err
 	}
 	if err != nil {
-		log.WarnContext(ctx, "the identity provider could not be checked at startup; the first sign-in checks it", "error", err.Error())
+		log.WarnContext(ctx, "the identity provider could not be checked at startup; the first use checks it", "error", err.Error())
 	}
 	return nil
 }
@@ -228,6 +230,14 @@ func checkOIDC(ctx context.Context, cc *CheckContext) (string, error) {
 	if key != nil {
 		cc.Listf("pushed request endpoint %s", doc.PushEndpoint)
 		cc.Listf("public key to register  %s", key.PublicJWK())
+	}
+	if cfg.OIDCMachineAudience != "" {
+		endpoint, err := doc.IntrospectionEndpoint(key != nil)
+		if err != nil {
+			return "", err
+		}
+		cc.Listf("introspection endpoint  %s", endpoint)
+		cc.Listf("machine token audience  %s", cfg.OIDCMachineAudience)
 	}
 	cc.Listf("redirect URI to register  %s", strings.TrimSuffix(cfg.PublicURL, "/")+auth.CallbackPath)
 	client := "client secret (file readable)"

@@ -24,6 +24,10 @@
 - name: GHM_OIDC_CLIENT_KEY_FILE
   value: /etc/ghmirror/oidc/client-key.pem
 {{- end }}
+{{- with .Values.oidc.machineAudience }}
+- name: GHM_OIDC_MACHINE_AUDIENCE
+  value: {{ . | quote }}
+{{- end }}
 {{- with .Values.include }}
 - name: GHM_INCLUDE
   value: {{ join "," . | quote }}

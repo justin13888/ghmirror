@@ -54,6 +54,26 @@ Authentication:
   with `session.key`, valid 24h, stateless. Missing or bad credentials get
   `401` with `WWW-Authenticate: Basic realm="ghmirror"`. A session cookie is
   not accepted on git routes, nor a credential on pages.
+- Machine tokens: with `GHM_OIDC_MACHINE_AUDIENCE` set, and not otherwise,
+  the password may also be an access token of `oidc_issuer`, so that jobs
+  clone without anybody signing in.
+  - The issuer is asked about it (RFC 7662), by its introspection endpoint
+    and with the client secret or key. The token must be active, name the
+    audience in `aud`, have an `exp` that has not passed, and name no other
+    issuer. One bound to a key or certificate (`cnf`) is refused, because
+    Basic cannot carry the proof. Its reader is `sub`, else `client_id`.
+  - Whoever the issuer gives a token for that audience can read everything,
+    as anyone it signs in can.
+  - An accepted token is not asked about again for 60 seconds, or until it
+    expires if that is sooner; so a revocation takes at most that long. Only
+    a hash of it is kept, in memory. A refused one is asked about each time.
+  - Without an answer (an outage, a client the issuer refuses) the request
+    gets `503` with `Retry-After`, not `401`, on which git would forget the
+    token, and is not counted as a failure. Clone credentials keep working.
+  - A password starting with `ghm_`, or without the syntax of a bearer
+    token, is never sent to the issuer.
+  - At most 4 questions are asked at once, apart from the sign-ins' limit; a
+    request waits up to 15 seconds for its turn and answer together.
 - Every token's MAC covers a versioned, purpose-specific prefix, so a
   session, a login-state cookie, a clone credential and a CSRF token can
   never stand in for one another.
@@ -63,7 +83,9 @@ Authentication:
   startup, for at most 5 seconds: the service refuses to start when the
   metadata lacks what strict mode needs, and names what is missing. An
   issuer that does not answer is logged and checked at the first sign-in, so
-  an outage there stops neither mirroring nor signed-in readers.
+  an outage there stops neither mirroring nor signed-in readers. The same
+  check runs when machine tokens are on: the metadata must name an
+  introspection endpoint that takes the configured client secret or key.
 - Authentication failures are counted and rate-limited per client address
   (the connection's peer; `X-Forwarded-For` is never read; IPv6 by /64) and
   globally, in one-minute windows: past 10 failures from an address, or 200

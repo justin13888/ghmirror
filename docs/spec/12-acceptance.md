@@ -24,7 +24,8 @@ unconditionally.
 | SingleWriter | A second process cannot sync, maintain or prune |
 | StateLoss | Deleting the state DB loses no repository and no history |
 | ApiFailureNoOrphan | A failed or partial listing orphans nothing |
-| AuthRequired | Without a session or clone credential nothing is readable |
+| AuthRequired | Without a session, a clone credential or a machine token nothing is readable |
+| MachineToken | With an audience configured, an access token the provider made for it clones; one that is expired, for another audience, or revoked a minute ago does not, nor any the provider was not asked about within the last minute while it gives no answer |
 | StrictProvider | With a client key a sign-in works at a provider that refuses a client secret, a request that was not pushed, a wrong `aud`, a reused `jti`, and a missing or wrong DPoP proof |
 | GrowableVolume | Raising `persistence.size` asks for more storage on the same claim, which Helm never deletes |
 | VolumeHandover | Upgrading an installation of chart 0.1.0 is refused before anything changes, until its StatefulSet is gone and its claim is marked to be kept |

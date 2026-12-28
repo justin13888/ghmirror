@@ -134,9 +134,9 @@ func pinnedRoutes(t *testing.T, e *env) (served, other, git, open []example) {
 	return served, other, git, open
 }
 
-// Without a session or a clone credential nothing is readable: not a page,
-// not a file, not a ref. Expired, tampered and cross-purpose tokens are no
-// better than none.
+// Without a session, a clone credential or a machine token nothing is
+// readable: not a page, not a file, not a ref. Expired, tampered and
+// cross-purpose tokens are no better than none.
 func TestAcceptance_AuthRequired(t *testing.T) {
 	e := newEnv(t)
 	// Not from the route table's own word: which routes need what is
@@ -242,6 +242,7 @@ func TestAcceptance_AuthRequired(t *testing.T) {
 			"credential without prefix": strings.TrimPrefix(cred, "ghm_"),
 			"empty password":            "",
 			"garbage":                   "ghm_aaaa.bbbb",
+			"machine token, not on":     e.idp.IssueMachineToken(machineToken(e)),
 		}
 		for name, value := range badSessions {
 			for _, target := range pages {
