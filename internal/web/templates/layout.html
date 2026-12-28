@@ -116,10 +116,11 @@
 </section>{{end}}
 
 {{/* A table of repositories by size, for a page to put together around its rows:
-the head, the cells of each row with those of Git LFS only if it is on, and the
-foot. The head and the empty row take whether it is on. */}}
+the head, the cells of each row with those of Git LFS and of the archive only if
+the page shows them, and the foot. The head and the empty row take the page's
+view, for its LFS and Archive. */}}
 {{define "storagehead"}}<div class="scroll" role="region" aria-label="Repositories by size" tabindex="0"><table class="list storage stack">
-<thead><tr><th>Repository</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .}}<th class="num">Git LFS</th><th class="num">Shared LFS</th>{{end}}<th class="num">Overhead</th><th class="num">Issues, PRs, releases</th><th>Last 30 days</th></tr></thead>
+<thead><tr><th>Repository</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .LFS}}<th class="num">Git LFS</th><th class="num">Shared LFS</th>{{end}}<th class="num">Overhead</th>{{if .Archive}}<th class="num">Issues, PRs, releases</th>{{end}}<th>Last 30 days</th></tr></thead>
 <tbody>{{end}}
 
 {{define "storagegit"}}<td class="name"><a href="{{.URL}}">{{.Name}}</a>{{if ne .Status "ok"}} <span class="badge status-{{.Status}}">{{.Status}}</span>{{end}}</td>
@@ -127,10 +128,13 @@ foot. The head and the empty row take whether it is on. */}}
 
 {{define "storagelfs"}}<td class="num" data-label="Git LFS">{{.LFS}}</td><td class="num" data-label="Shared LFS">{{if .Shared}}{{.Shared}}{{else}}–{{end}}</td>{{end}}
 
-{{define "storagerest"}}<td class="num" data-label="Overhead">{{.Other}}</td><td class="num" data-label="Issues, PRs, releases">{{.Archive}}</td>
-<td class="trend" data-label="Last 30 days">{{if .Spark}}{{.Spark}} <span>{{.Change}}</span>{{else}}<span class="muted">one day so far</span>{{end}}</td>{{end}}
+{{define "storageother"}}<td class="num" data-label="Overhead">{{.Other}}</td>{{end}}
 
-{{define "storagenone"}}<tr><td class="muted" colspan="{{if .}}10{{else}}8{{end}}">There are no more.</td></tr>{{end}}
+{{define "storagearchive"}}<td class="num" data-label="Issues, PRs, releases">{{.Archive}}</td>{{end}}
+
+{{define "storagespark"}}<td class="trend" data-label="Last 30 days">{{if .Spark}}{{.Spark}} <span>{{.Change}}</span>{{else}}<span class="muted">one day so far</span>{{end}}</td>{{end}}
+
+{{define "storagenone"}}<tr><td class="muted" colspan="{{if and .LFS .Archive}}10{{else if .LFS}}9{{else if .Archive}}8{{else}}7{{end}}">There are no more.</td></tr>{{end}}
 
 {{define "storagefoot"}}</tbody></table></div>{{end}}
 

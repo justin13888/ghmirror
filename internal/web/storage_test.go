@@ -165,7 +165,7 @@ func TestAcceptance_StoragePages(t *testing.T) {
 		t.Errorf("%s: not the repositories of the organisation by size", target)
 	}
 	chartsOf(t, target, w.Body.String())
-	wantPage(t, "past the last repository", e.get(target+"?page=9"), http.StatusOK, `colspan="10">There are no more.`)
+	wantPage(t, "past the last repository", e.get(target+"?page=9"), http.StatusOK, `colspan="9">There are no more.`)
 
 	target = storage[2]
 	w = e.get(target)
@@ -254,18 +254,13 @@ func TestStorageStates(t *testing.T) {
 	for target, want := range map[string]string{
 		"/-/storage":             cells("Live git", "10 B", "Retained git", "0 B", "Overhead", "0 B"),
 		"/-/storage/Acme":        cells("Live git", "10 B", "Retained git", "0 B", "Overhead", "0 B"),
-		"/-/storage/Acme?page=9": `colspan="8">There are no more.`,
+		"/-/storage/Acme?page=9": `colspan="7">There are no more.`,
 	} {
 		w := e.get(target)
 		wantPage(t, target+" with LFS off", w, http.StatusOK, want)
 		body := w.Body.String()
 		if strings.Contains(body, "LFS") {
 			t.Errorf("%s mentions LFS though it is off", target)
-		}
-		// The table of repositories is the last of a page.
-		_, table, _ := strings.Cut(body, `aria-label="Repositories by size"`)
-		if head, _, _ := strings.Cut(table, "</thead>"); strings.Count(head, "<th") != 1+8 { // with <thead>
-			t.Errorf("%s: not 8 columns: %s", target, head)
 		}
 	}
 
@@ -283,6 +278,46 @@ func TestStorageStates(t *testing.T) {
 	if got := chartsOf(t, "unattributed", w.Body.String()); got["columns"] != 0 {
 		t.Error("a chart of figures there are not")
 	}
+}
+
+// The tables of repositories have the columns of Git LFS and of the archive only
+// where there is something of them, and the empty row spans what there is.
+func TestStorageRepositoryColumns(t *testing.T) {
+	const archive = "Issues, PRs, releases"
+	e := &usageEnv{newEnv(t, Options{})}
+	check := func(columns int, lfs, archived bool) {
+		t.Helper()
+		for _, target := range []string{"/-/storage", "/-/storage/Acme", "/-/storage/Acme?page=9"} {
+			w := e.get(target)
+			wantPage(t, target, w, http.StatusOK)
+			// The table of repositories is the last of a page.
+			_, table, _ := strings.Cut(w.Body.String(), `aria-label="Repositories by size"`)
+			head, rows, _ := strings.Cut(table, "</thead>")
+			if n := strings.Count(head, "<th") - 1; n != columns || // but <thead>
+				strings.Contains(head, "Git LFS") != lfs || strings.Contains(head, archive) != archived {
+				t.Errorf("%s: %d columns, want %d, LFS %t, archive %t: %s", target, n, columns, lfs, archived, head)
+			}
+			row, _, _ := strings.Cut(rows, "</tr>")
+			empty := strings.Contains(row, fmt.Sprintf(`colspan="%d">There are no more.`, columns))
+			if n := strings.Count(row, "<td"); !empty && (n != columns || strings.Contains(row, archive) != archived) {
+				t.Errorf("%s: %d cells, want %d, archive %t: %s", target, n, columns, archived, row)
+			}
+		}
+	}
+	e.measured(1, state.UsageBytes{GitLive: 10})
+	e.sum()
+	check(7, false, false)
+
+	at := e.Clock.Now()
+	e.must(e.State.PutArchiveItem(context.Background(), 1, state.ArchiveItem{
+		Kind: state.ArchiveIssue, Number: 1, Version: 1, CreatedAt: at, UpdatedAt: at, ActivityAt: at, FetchedAt: at,
+	}, 5))
+	e.sum()
+	check(8, false, true)
+
+	e.stored(1, "a", 7) // shown though LFS is off
+	e.sum()
+	check(10, true, true)
 }
 
 // Names come from upstream.

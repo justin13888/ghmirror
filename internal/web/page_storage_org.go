@@ -15,6 +15,8 @@ type storageOrgView struct {
 	Trend   trendView
 	Repos   []storageRow
 	LFS     bool
+	// Archive: there is something of issues, pull requests and releases.
+	Archive bool
 	Legend  []legendItem
 	Pager   pagerView
 }
@@ -54,8 +56,8 @@ func (h *Handler) storageOrg(w http.ResponseWriter, r *http.Request, org string)
 	}
 	if len(history) > 0 {
 		now := history[len(history)-1].UsageBytes
-		v.LFS = h.lfs || now.LFS > 0
-		v.Legend = usageLegend(v.LFS, now.Archive > 0)
+		v.LFS, v.Archive = h.lfs || now.LFS > 0, now.Archive > 0
+		v.Legend = usageLegend(v.LFS, v.Archive)
 		v.Tiles, v.Trend = tiles(now, v.LFS), trendOf("Storage used by "+name+" by day", history, v.LFS)
 	}
 	h.render(w, r, http.StatusOK, "storage_org", page{Title: "Storage · " + name, Data: v})
