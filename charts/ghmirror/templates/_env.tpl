@@ -80,6 +80,18 @@
   value: {{ . | quote }}
 {{- end }}
 {{- end }}
+{{- if .Values.archive.issues }}
+- name: GHM_ARCHIVE_ISSUES
+  value: "true"
+{{- end }}
+{{- if .Values.archive.pulls }}
+- name: GHM_ARCHIVE_PULLS
+  value: "true"
+{{- end }}
+{{- if .Values.archive.releases }}
+- name: GHM_ARCHIVE_RELEASES
+  value: "true"
+{{- end }}
 {{- with .Values.logLevel }}
 - name: GHM_LOG_LEVEL
   value: {{ . | quote }}

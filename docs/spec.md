@@ -18,6 +18,7 @@ anywhere in the code or in these files is the file with that number.
 | 9. CLI | [spec/09-cli.md](spec/09-cli.md) |
 | 10. Configuration | [spec/10-config.md](spec/10-config.md) |
 | 12. Acceptance criteria | [spec/12-acceptance.md](spec/12-acceptance.md) |
+| 13. Issues, pull requests and releases | [spec/13-archive.md](spec/13-archive.md) |
 
 ## 1. Product
 
@@ -37,10 +38,11 @@ Principles:
 - Docs fit in `README.md` plus `docs/observability.md`.
 
 Git LFS objects are mirrored too when that is turned on (`GHM_LFS`); they are
-files next to the repositories, or on a volume of their own.
+files next to the repositories, or on a volume of their own. Issues, pull
+requests and releases are archived next to them, each when turned on (section
+13).
 
-Non-goals (v1): issues, PRs, releases, wikis, non-GitHub hosts,
-write access, multiple active replicas, SSH.
+Non-goals (v1): wikis, non-GitHub hosts, an API like GitHub's, write access, multiple active replicas, SSH.
 
 ## 11. Packages
 
@@ -54,9 +56,10 @@ write access, multiple active replicas, SSH.
 | `internal/state` | SQLite store and migrations, storage totals and daily samples |
 | `internal/gitx` | Running git: environment, askpass, process groups, caps |
 | `internal/mirror` | One repository: init, sync apply, snapshot log, read queries, measuring what it holds, maintenance, recovery |
-| `internal/github` | App JWT, token cache, installation and repository listing, rate limits |
+| `internal/github` | App JWT, token cache, installation and repository listing, issues, pull requests and releases, rate limits |
 | `internal/sched` | Discovery, filters, worker pool, backoff, orphaning, when storage is measured |
 | `internal/lfs` | Git LFS objects: finding pointers, fetching, storage, removal, lookup for readers |
+| `internal/archive` | Issues, pull requests and releases: reading them, documents and assets on disk, removal |
 | `internal/retention` | Disk guard and the retention pass |
 | `internal/auth` | OIDC, sessions, clone credentials |
 | `internal/web` | HTML handlers, templates and charts |

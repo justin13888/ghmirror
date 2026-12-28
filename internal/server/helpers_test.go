@@ -18,6 +18,7 @@ import (
 
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/gitx"
 	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/obs"
@@ -104,8 +105,9 @@ func newEnv(t *testing.T, mutate ...func(*Options)) *env {
 	// OIDC redirect target and the origin POSTs are checked against.
 	e.http = httptest.NewUnstartedServer(nil)
 	publicURL := "http://" + e.http.Listener.Addr().String()
+	e.seedArchive()
 	opts := Options{
-		PublicURL: publicURL, OIDCIssuer: e.idp.URL, OIDCClientID: e.idp.ClientID, OIDCClientSecret: fakeoidc.DefaultClientSecret, SessionKey: key,
+		Archive: archive.NewDir(e.Layout.Archive, e.Layout.Tmp), PublicURL: publicURL, OIDCIssuer: e.idp.URL, OIDCClientID: e.idp.ClientID, OIDCClientSecret: fakeoidc.DefaultClientSecret, SessionKey: key,
 		State: e.State, Mirror: e.Mirror, Git: e.Git, Clock: e.Clock,
 		Logger: obs.NewLogger(e.logs, slog.LevelDebug), Metrics: e.Metrics, Tracer: e.trace.Tracer(),
 	}

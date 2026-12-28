@@ -15,6 +15,8 @@ type Installation struct {
 	Account string
 	// SuspendedAt is zero unless the installation is suspended.
 	SuspendedAt time.Time
+	// Permissions maps what the App may use there to "read" or "write".
+	Permissions map[string]string
 }
 
 // Suspended reports whether the installation is suspended: its repositories
@@ -38,7 +40,8 @@ func decodeInstallations(body []byte) ([]Installation, error) {
 		Account struct {
 			Login string `json:"login"`
 		} `json:"account"`
-		SuspendedAt *time.Time `json:"suspended_at"`
+		SuspendedAt *time.Time        `json:"suspended_at"`
+		Permissions map[string]string `json:"permissions"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("decode installations: %w", err)
@@ -48,7 +51,7 @@ func decodeInstallations(body []byte) ([]Installation, error) {
 		if r.ID <= 0 {
 			return nil, fmt.Errorf("decode installations: invalid installation ID %d", r.ID)
 		}
-		inst := Installation{ID: r.ID, Account: r.Account.Login}
+		inst := Installation{ID: r.ID, Account: r.Account.Login, Permissions: r.Permissions}
 		if r.SuspendedAt != nil {
 			inst.SuspendedAt = *r.SuspendedAt
 			if inst.SuspendedAt.IsZero() {

@@ -18,6 +18,7 @@
   --live: #257de0;
   --retained: #f47230;
   --lfs: #00b894;
+  --archive: #d6409f;
   --other: #818b98;
   --foreign: #c8d1da;
   --cell: #cce3fd;
@@ -40,6 +41,7 @@
     --live: #338ced;
     --retained: #e76624;
     --lfs: #00a888;
+    --archive: #b83280;
     --other: #7d8590;
     --foreign: #484f58;
     --cell: #0e3d7e;
@@ -195,6 +197,12 @@ pre.plain, pre.message { white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown h1, .markdown h2 { padding-bottom: 0.2rem; border-bottom: 1px solid var(--line); }
 .markdown :not(pre) > code { padding: 0.1rem 0.3rem; background: var(--soft); border-radius: 4px; }
 
+/* Archived issues, pull requests and releases. */
+.said { padding: 0.5rem 0.9rem; }
+.said > p:first-child { margin: 0 0 0.5rem; }
+
+table.threads td.name { overflow-wrap: anywhere; }
+
 /* Storage pages. The charts are SVG in the page; every colour has a name in a
    legend and a figure in a table. */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.75rem; margin: 1rem 0; }
@@ -210,6 +218,8 @@ pre.plain, pre.message { white-space: pre-wrap; overflow-wrap: anywhere; }
 .s-retained { fill: var(--retained); background: var(--retained); }
 .s-lfs, .s-lfs-retained { fill: var(--lfs); background: var(--lfs); }
 .s-lfs-retained { opacity: 0.55; }
+.s-archive, .s-archive-retained { fill: var(--archive); background: var(--archive); }
+.s-archive-retained { opacity: 0.55; }
 .s-other { fill: var(--other); background: var(--other); }
 .s-foreign { fill: var(--foreign); background: var(--foreign); }
 .s-free { fill: var(--soft); background: var(--soft); }

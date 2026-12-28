@@ -19,6 +19,8 @@ type installation struct {
 	account     string
 	suspendedAt time.Time
 	repos       []Repo
+	// denied are the permissions the App was not given.
+	denied []string
 }
 
 type issuedToken struct {

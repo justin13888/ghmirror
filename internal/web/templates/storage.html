@@ -23,13 +23,13 @@
 </section>
 {{template "trend" .Trend}}
 <h2>Organisations</h2>
-{{template "storagelegend" .LFS}}
+{{template "legend" .Legend}}
 <div class="scroll" role="region" aria-label="Organisations by size" tabindex="0"><table class="list storage stack">
-<thead><tr><th>Organisation</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Overhead</th><th class="num">Repositories</th></tr></thead>
-<tbody>{{$lfs := .LFS}}{{range .Orgs}}<tr>
-<td class="name"><a href="{{.URL}}">{{.Name}}</a></td><td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td>{{if $lfs}}<td class="num" data-label="Git LFS">{{.LFS}}</td>{{end}}<td class="num" data-label="Overhead">{{.Other}}</td><td class="num" data-label="Repositories">{{.Repos}}</td>
+<thead><tr><th>Organisation</th><th class="num">Total</th><th class="bars">Split</th><th class="num">Live git</th><th class="num">Retained git</th>{{if .LFS}}<th class="num">Git LFS</th>{{end}}<th class="num">Overhead</th>{{if .Archive}}<th class="num">Issues, PRs, releases</th>{{end}}<th class="num">Repositories</th></tr></thead>
+<tbody>{{$lfs := .LFS}}{{$archive := .Archive}}{{range .Orgs}}<tr>
+<td class="name"><a href="{{.URL}}">{{.Name}}</a></td><td class="num" data-label="Total">{{.Total}}</td><td class="bars">{{.Bar}}</td><td class="num" data-label="Live git">{{.Live}}</td><td class="num" data-label="Retained git">{{.Retained}}</td>{{if $lfs}}<td class="num" data-label="Git LFS">{{.LFS}}</td>{{end}}<td class="num" data-label="Overhead">{{.Other}}</td>{{if $archive}}<td class="num" data-label="Issues, PRs, releases">{{.Archive}}</td>{{end}}<td class="num" data-label="Repositories">{{.Repos}}</td>
 </tr>
-{{else}}<tr><td class="muted" colspan="8">There are no more.</td></tr>
+{{else}}<tr><td class="muted" colspan="9">There are no more.</td></tr>
 {{end}}</tbody></table></div>
 {{template "sizepager" .Pager}}
 <h2>Largest repositories</h2>

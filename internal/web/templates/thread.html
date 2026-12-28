@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Data}}
+{{template "archivedhead" .}}
+<h2>{{.Title}} <span class="muted">#{{.Number}}</span></h2>
+<p class="badges"><span class="badge">{{.State}}</span>{{if .StateReason}} <span class="badge">{{.StateReason}}</span>{{end}}{{with .Pull}}{{if .Draft}} <span class="badge">draft</span>{{end}}{{end}}{{if .Locked}} <span class="badge">locked</span>{{end}}{{range .Labels}} <span class="badge">{{.Name}}</span>{{end}}</p>
+{{with .Pull}}<p>From <code>{{.Head.Label}}</code> at <code>{{short .Head.SHA}}</code> into <code>{{.Base.Label}}</code>{{if .MergedAt}}, merged by {{template "author" .MergedBy}} {{template "time" $.Data.Merged}}{{if .MergeCommit}} as <a href="{{$.Repo.Links.Commit .MergeCommit}}"><code>{{short .MergeCommit}}</code></a>{{end}}{{end}}.</p>{{end}}
+{{if .Assignees}}<p class="muted">Assigned to {{range $i, $a := .Assignees}}{{if $i}}, {{end}}{{$a}}{{end}}.</p>{{end}}
+{{if .Milestone}}<p class="muted">Milestone: {{.Milestone}}.</p>{{end}}
+{{if and .Closed.ISO (not .Merged.ISO)}}<p class="muted">Closed {{template "time" .Closed}}.</p>{{end}}
+<section class="card said"><p><strong>{{template "author" .Author}}</strong> <span class="muted">opened this {{template "time" .Created}}</span></p>
+{{template "prose" .Body}}</section>
+{{range .Said}}<section class="card said"><p><strong>{{template "author" .Author}}</strong>{{if .Role}} <span class="badge">{{.Role}}</span>{{end}} <span class="muted">{{.Did}} {{template "time" .When}}</span></p>
+{{if .Path}}<p class="muted"><code>{{.Path}}{{if .Line}}:{{.Line}}{{end}}</code></p>{{end}}
+{{if .Hunk}}<pre><code>{{.Hunk}}</code></pre>{{end}}
+{{template "prose" .Body}}</section>
+{{end}}
+{{template "sizepager" .Pager}}
+{{end}}{{end}}

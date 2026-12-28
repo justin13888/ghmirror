@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/auth"
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/githttp"
@@ -51,6 +52,8 @@ type Options struct {
 	Git *gitx.Runner
 	// LFS finds LFS objects for clients; nil when LFS is off.
 	LFS *lfs.Reader
+	// Archive holds the issues, pull requests and releases; nil shows none.
+	Archive *archive.Dir
 	// Status feeds the sync status page; nil in a process that does not
 	// sync.
 	Status web.StatusSource
@@ -118,7 +121,7 @@ func New(opts Options) (*Server, error) {
 	}
 	s.pages, err = web.New(web.Options{
 		PublicURL: opts.PublicURL, State: opts.State, Mirror: opts.Mirror, Status: opts.Status, LFS: opts.LFS != nil,
-		Viewer: viewer, Clock: opts.Clock, Logger: s.log, Metrics: s.metrics,
+		Archive: opts.Archive, Viewer: viewer, Clock: opts.Clock, Logger: s.log, Metrics: s.metrics,
 	})
 	if err != nil {
 		return nil, err

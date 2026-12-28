@@ -21,6 +21,10 @@ file of that number in this directory.
   Every repository on disk is searched first, orphans included; when one
   cannot be, nothing is removed. Nothing else removes an LFS object, and with
   `GHM_LFS` off they stay untouched.
+- Issues, pull requests and releases (section 13): a version that was replaced,
+  an item that was deleted upstream and an asset that is in no release any more
+  are removed once that is longer ago than the window, whether or not
+  `GHM_ARCHIVE_*` is still on.
 - After the pass every repository is looked at, and measured again if its refs,
   its LFS objects or its size on disk have changed (section 6); the figures of a
   removed one go with it, and the sums and metrics are brought up to date. A snapshot is freed by the first pass after its

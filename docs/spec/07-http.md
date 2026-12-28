@@ -118,6 +118,10 @@ shadowed by another holding the same name; active repositories win a name):
 | `/{repo}/-/history` | Snapshot timeline with change lines and archive refs |
 | `/{repo}/-/snapshot/{unix-ts}` | Ref map at a snapshot, linking into tree/commits |
 | `/{repo}/-/storage` | Live and retained history, growth, and what each snapshot holds and when it is freed |
+| `/{repo}/-/issues`, `/{repo}/-/pulls`, `/{repo}/-/releases` | What is archived of each (section 13) |
+| `/{repo}/-/issues/{number}`, `/{repo}/-/pulls/{number}` | One with its discussion; `?version=` an older version |
+| `/{repo}/-/releases/{id}` | One with its assets |
+| `/{repo}/-/asset/{id}` | An asset's content, always an attachment |
 | `/{repo}/-/bundle?at={RFC3339}` | Bundle download of the ref map at that time |
 | `/{repo}.git/info/refs?service=git-upload-pack` | Smart HTTP advertisement |
 | `/{repo}.git/git-upload-pack` | Smart HTTP upload-pack (`Git-Protocol` forwarded) |
@@ -141,7 +145,7 @@ minutes, else `408`), so a client that sends slowly or not at all holds no
 slot and no git child. At most 16 git children serve clients at once and
 further requests get `503` with `Retry-After`; a client that disconnects
 takes its child with it, and one that stops reading fails the transfer after
-5 minutes without progress (the same holds for raw files and bundles). A
+5 minutes without progress (the same holds for raw files, assets and bundles). A
 failed request is answered with the status text only; what git said goes to
 the log.
 
@@ -203,7 +207,7 @@ either bound the content is shown plain, and rendered READMEs are cached by
 blob. A file on which one attempt to match one highlighting rule takes over
 250 milliseconds is also shown plain, all of it. A commit page shows at most
 512 KiB of diff; logs and the timeline are paged. At most 16 repository
-pages, 8 raw downloads and 4 bundles are served at once; a request waits up
+pages, 8 raw or asset downloads and 4 bundles are served at once; a request waits up
 to 3 seconds for a slot and then gets `503` with `Retry-After`. `orphaned`,
 `suspended` and `skipped` repositories with data stay browsable and
 cloneable; one without data gets a page saying so.

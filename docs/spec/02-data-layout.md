@@ -15,6 +15,7 @@ file of that number in this directory.
   lfs/                         only with GHM_LFS; GHM_LFS_DIR puts it elsewhere
     objects/ab/cd/<oid>        Git LFS objects, <oid> (SHA-256) starting with abcd
     tmp/                       objects being received
+  archive/<github-repo-id>/    issues, pull requests and releases (section 13)
 ```
 
 An LFS object is stored once, however many repositories reference it. It is

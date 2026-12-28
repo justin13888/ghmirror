@@ -85,6 +85,17 @@ lfs:
     # chart makes.
     existingClaim: ""
 
+# Issues, pull requests and releases, kept on the data volume and shown on
+# read-only pages. What upstream edits or deletes is kept for `retention`.
+archive:
+  # -- Archive issues. The App needs the permission Issues (read-only).
+  issues: false
+  # -- Archive pull requests with their reviews. The App needs the permission
+  # Pull requests (read-only).
+  pulls: false
+  # -- Archive releases with their assets, which can be large.
+  releases: false
+
 # -- debug, info, warn or error (binary default `info`).
 logLevel: ""
 # -- URL requested after every completed sync cycle (a dead man's switch).

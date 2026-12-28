@@ -61,6 +61,44 @@ type limiter struct {
 	// streak counts, per endpoint, the consecutive rate-limit responses
 	// that gave no hint; only a success of that endpoint resets it.
 	streak map[string]int
+	// quota is what the last response said is left of each scope's quota.
+	quota map[string]quota
+}
+
+// quota is a primary limit: left of all requests until reset.
+type quota struct {
+	left, all float64
+	reset     time.Time
+}
+
+// note remembers the quota a response reports.
+func (l *limiter) note(scope string, h http.Header) {
+	left, err := strconv.ParseFloat(h.Get("X-RateLimit-Remaining"), 64)
+	all, err2 := strconv.ParseFloat(h.Get("X-RateLimit-Limit"), 64)
+	if err != nil || err2 != nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.quota == nil {
+		l.quota = map[string]quota{}
+	}
+	l.quota[scope] = quota{left: left, all: all, reset: time.Unix(resetAt(h), 0)}
+}
+
+// scarce returns when the quota of a scope resets if less than a fifth of it
+// is left, and the zero time otherwise.
+func (l *limiter) scarce(now time.Time, scope string) time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	q := l.quota[scope]
+	if q.left*5 >= q.all || !now.Before(q.reset) {
+		return time.Time{}
+	}
+	if latest := now.Add(maxPause); q.reset.After(latest) {
+		return latest
+	}
+	return q.reset
 }
 
 // pausedUntil returns when the scope may send again: the later of the

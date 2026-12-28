@@ -127,22 +127,10 @@ func (c *Client) Repositories(ctx context.Context, installationID int64) ([]Repo
 	return out, nil
 }
 
-// repositoryPage fetches one page with the installation token. A 401 means
-// the token was revoked or expired early: it is replaced once and the page
-// retried once. The token in use afterwards is returned.
+// repositoryPage fetches one page with the installation token. The token in
+// use afterwards is returned.
 func (c *Client) repositoryPage(ctx context.Context, installationID int64, tok string, page int) (reply, string, error) {
-	in := call{
-		method: http.MethodGet, endpoint: epRepositories, path: epRepositories + pageQuery(page),
-		bearer: tok, scope: ScopeInstallation(installationID),
-	}
-	res, err := c.do(ctx, in)
-	if !isStatus(err, http.StatusUnauthorized) {
-		return res, tok, err
-	}
-	if tok, err = c.RefreshToken(ctx, installationID, tok); err != nil {
-		return reply{}, "", err
-	}
-	in.bearer = tok
-	res, err = c.do(ctx, in)
-	return res, tok, err
+	return c.installationCall(ctx, installationID, call{
+		method: http.MethodGet, endpoint: epRepositories, path: epRepositories + pageQuery(page), bearer: tok,
+	})
 }

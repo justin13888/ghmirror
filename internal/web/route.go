@@ -26,6 +26,14 @@ const (
 	KindSnapshot
 	KindBundle
 	KindStorageRepo
+	// Each listing is followed by the page of one of what it lists.
+	KindIssues
+	KindIssue
+	KindPulls
+	KindPull
+	KindReleases
+	KindRelease
+	KindAsset
 )
 
 // Route is a parsed request path.
@@ -45,7 +53,7 @@ type Route struct {
 var repoKinds = map[string]Kind{
 	"tree": KindTree, "blob": KindBlob, "raw": KindRaw, "commits": KindCommits, "commit": KindCommit,
 	"refs": KindRefs, "history": KindHistory, "snapshot": KindSnapshot, "bundle": KindBundle,
-	"storage": KindStorageRepo,
+	"storage": KindStorageRepo, "issues": KindIssues, "pulls": KindPulls, "releases": KindReleases, "asset": KindAsset,
 }
 
 var templates = map[Kind]string{
@@ -65,6 +73,13 @@ var templates = map[Kind]string{
 	KindSnapshot:    "/{repo}/-/snapshot/{unix-ts}",
 	KindBundle:      "/{repo}/-/bundle",
 	KindStorageRepo: "/{repo}/-/storage",
+	KindIssues:      "/{repo}/-/issues",
+	KindIssue:       "/{repo}/-/issues/{number}",
+	KindPulls:       "/{repo}/-/pulls",
+	KindPull:        "/{repo}/-/pulls/{number}",
+	KindReleases:    "/{repo}/-/releases",
+	KindRelease:     "/{repo}/-/releases/{id}",
+	KindAsset:       "/{repo}/-/asset/{id}",
 }
 
 // Templates lists the route templates Parse can yield, sorted.
@@ -124,9 +139,16 @@ func Parse(p string) Route {
 		if len(seg) != 4 {
 			return Route{}
 		}
-	case KindCommit, KindSnapshot:
+	case KindCommit, KindSnapshot, KindAsset:
 		if len(seg) != 5 || tail == "" {
 			return Route{}
+		}
+	case KindIssues, KindPulls, KindReleases:
+		if len(seg) > 5 || (len(seg) == 5 && tail == "") {
+			return Route{}
+		}
+		if len(seg) == 5 {
+			kind++
 		}
 	}
 	return Route{Kind: kind, Repo: repo, Rest: tail}

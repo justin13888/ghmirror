@@ -294,6 +294,9 @@ func (s *Scheduler) summarise(ctx context.Context, c *cycle) {
 	for kind, n := range map[string]int64{"live": total.LFS - total.LFSRetained, "retained": total.LFSRetained} {
 		s.metrics.StorageLFS.WithLabelValues(kind).Set(float64(n))
 	}
+	for kind, n := range map[string]int64{"live": total.Archive - total.ArchiveRetained, "retained": total.ArchiveRetained} {
+		s.metrics.StorageArchive.WithLabelValues(kind).Set(float64(n))
+	}
 	s.metrics.StorageUnmeasured.Set(float64(waiting))
 }
 

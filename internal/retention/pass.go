@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/justin13888/ghmirror/internal/archive"
 	"github.com/justin13888/ghmirror/internal/clock"
 	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/mirror"
@@ -34,6 +35,14 @@ type LFSCollector interface {
 	Collect(ctx context.Context) (lfs.Collected, error)
 }
 
+// Archive removes issues, pull requests and releases (archive.Archive).
+type Archive interface {
+	// Expire removes what upstream changed or deleted before the cutoff.
+	Expire(ctx context.Context, cutoff time.Time) (archive.Removed, error)
+	// Remove removes everything of a repository.
+	Remove(ctx context.Context, repoID int64) error
+}
+
 // Options configures a Pass. State and Mirrors are required.
 type Options struct {
 	State   *state.Store
@@ -44,6 +53,8 @@ type Options struct {
 	// LFS removes the LFS objects nothing references any more; nil when
 	// LFS is off, and then stored objects are left alone.
 	LFS LFSCollector
+	// Archive removes archived issues, pull requests and releases; nil: none.
+	Archive Archive
 	// Interval is the time between passes; DefaultInterval when zero.
 	Interval time.Duration
 	Clock    clock.Clock
@@ -52,12 +63,13 @@ type Options struct {
 }
 
 // Pass is the retention pass. It is the only caller of the operations that
-// delete history: mirror.Repo.ExpireArchive, mirror.Store.Remove and
-// lfs.Mirror.Collect.
+// delete history: mirror.Repo.ExpireArchive, mirror.Store.Remove,
+// lfs.Mirror.Collect, archive.Archive.Expire and archive.Archive.Remove.
 type Pass struct {
 	state     *state.Store
 	mirrors   *mirror.Store
 	lfs       LFSCollector
+	archive   Archive
 	retention time.Duration
 	interval  time.Duration
 	clock     clock.Clock
@@ -77,6 +89,8 @@ type Result struct {
 	RemovedRepos int
 	// LFS is what was removed of the LFS objects.
 	LFS lfs.Collected
+	// Archive is what was removed of issues, pull requests and releases.
+	Archive archive.Removed
 	// Failed is the number of repositories the pass could not finish.
 	Failed int
 }
@@ -90,7 +104,7 @@ func New(opts Options) (*Pass, error) {
 		return nil, errors.New("retention: negative retention or interval")
 	}
 	p := &Pass{
-		state: opts.State, mirrors: opts.Mirrors, lfs: opts.LFS, retention: opts.Retention, interval: opts.Interval,
+		state: opts.State, mirrors: opts.Mirrors, lfs: opts.LFS, archive: opts.Archive, retention: opts.Retention, interval: opts.Interval,
 		clock: opts.Clock, log: opts.Logger, metrics: opts.Metrics,
 	}
 	if p.interval == 0 {
@@ -188,6 +202,11 @@ func (p *Pass) RemoveExpired(ctx context.Context) (int, error) {
 
 // remove deletes one repository; had is false when it was not on disk.
 func (p *Pass) remove(ctx context.Context, id int64) (had bool, size int64, err error) {
+	if p.archive != nil {
+		if err := p.archive.Remove(ctx, id); err != nil {
+			return false, 0, fmt.Errorf("retention: %w", err)
+		}
+	}
 	m, err := p.mirrors.Open(id)
 	if errors.Is(err, mirror.ErrNotExist) {
 		return false, 0, nil
@@ -230,6 +249,12 @@ func (p *Pass) ExpireArchives(ctx context.Context) (Result, error) {
 				p.log.ErrorContext(ctx, "retention: cannot expire archive", "repo_id", id, "error", err.Error())
 			}
 		}
+		if p.archive != nil {
+			if res.Archive, err = p.archive.Expire(ctx, cutoff); err != nil && ctx.Err() == nil {
+				errs = append(errs, fmt.Errorf("retention: %w", err))
+				p.log.ErrorContext(ctx, "retention: issues, pull requests and releases", "error", err.Error())
+			}
+		}
 	}
 	// Last: what has just expired no longer references anything.
 	if err := p.collectLFS(ctx, &res); err != nil && ctx.Err() == nil {
@@ -248,7 +273,7 @@ func (p *Pass) ExpireArchives(ctx context.Context) (Result, error) {
 		errs = append(errs, fmt.Errorf("retention: %w", err))
 	}
 	p.log.InfoContext(ctx, "retention pass finished", "repos", res.Repos, "pruned_refs", res.PrunedRefs,
-		"reclaimed_bytes", res.ReclaimedBytes, "lfs_objects", res.LFS.Objects, "lfs_bytes", res.LFS.Bytes, "failed", res.Failed)
+		"reclaimed_bytes", res.ReclaimedBytes, "archive_items", res.Archive.Items, "archive_bytes", res.Archive.Bytes, "lfs_objects", res.LFS.Objects, "lfs_bytes", res.LFS.Bytes, "failed", res.Failed)
 	return res, errors.Join(errs...)
 }
 

@@ -69,6 +69,11 @@ type Config struct {
 	// MinFree unless set.
 	LFSMinFree    MinFree
 	lfsMinFreeSet bool
+	// ArchiveIssues, ArchivePulls and ArchiveReleases turn archiving of the
+	// issues, the pull requests and the releases on.
+	ArchiveIssues   bool
+	ArchivePulls    bool
+	ArchiveReleases bool
 	// HTTPAddr and OpsAddr are the listen addresses.
 	HTTPAddr string
 	OpsAddr  string
@@ -149,6 +154,9 @@ var keys = []key{
 		c.lfsMinFreeSet = true
 		return
 	}},
+	{name: "archive_issues", def: "false", set: func(c *Config, v string) (err error) { c.ArchiveIssues, err = parseBool(v); return }},
+	{name: "archive_pulls", def: "false", set: func(c *Config, v string) (err error) { c.ArchivePulls, err = parseBool(v); return }},
+	{name: "archive_releases", def: "false", set: func(c *Config, v string) (err error) { c.ArchiveReleases, err = parseBool(v); return }},
 	{name: "http_addr", def: ":8080", set: func(c *Config, v string) (err error) { c.HTTPAddr, err = parseAddr(v); return }},
 	{name: "ops_addr", def: ":9090", set: func(c *Config, v string) (err error) { c.OpsAddr, err = parseAddr(v); return }},
 	{name: "healthcheck_ping_url", set: func(c *Config, v string) (err error) { c.HealthcheckPingURL, err = parseURL(v); return }},
@@ -293,7 +301,7 @@ func (c *Config) settleLFS() error {
 	if c.LFSDir == c.DataDir {
 		return fmt.Errorf("config: GHM_LFS_DIR: %s is for other data; choose a directory of its own", c.DataDir)
 	}
-	for _, taken := range []string{"repos", ".ghmirror"} {
+	for _, taken := range []string{"repos", "archive", ".ghmirror"} {
 		dir := filepath.Join(c.DataDir, taken)
 		if c.LFSDir == dir || strings.HasPrefix(c.LFSDir, dir+string(filepath.Separator)) {
 			return fmt.Errorf("config: GHM_LFS_DIR: %s is for other data; choose a directory of its own", dir)

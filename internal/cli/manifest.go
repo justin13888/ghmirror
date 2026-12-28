@@ -53,7 +53,8 @@ const (
 var orgName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // appManifest is the manifest posted to GitHub: an App that can read
-// repository contents and metadata, and nothing else.
+// repository contents and metadata, issues and pull requests if asked for,
+// and nothing else.
 type appManifest struct {
 	Name               string            `json:"name"`
 	URL                string            `json:"url"`
@@ -72,10 +73,13 @@ type hookAttributes struct {
 
 // manifestFlow is one run of `app-manifest`.
 type manifestFlow struct {
-	app       *App
-	org       string
-	name      string
-	public    bool
+	app    *App
+	org    string
+	name   string
+	public bool
+	// issues and pulls ask for the permission to read those.
+	issues    bool
+	pulls     bool
 	keyPath   string
 	idPath    string
 	githubURL string
@@ -107,6 +111,8 @@ func (a *App) appManifest(ctx context.Context, args []string) error {
 	name := flags.String("name", program, "")
 	out := flags.String("out", ".", "")
 	public := flags.Bool("public", false, "")
+	issues := flags.Bool("issues", false, "")
+	pulls := flags.Bool("pulls", false, "")
 	listen := flags.String("listen", "127.0.0.1:0", "")
 	nonLoopback := flags.Bool("allow-non-loopback", false, "")
 	callbackURL := flags.String("callback-url", "", "")
@@ -119,7 +125,7 @@ func (a *App) appManifest(ctx context.Context, args []string) error {
 		return cfgErr
 	}
 
-	f := &manifestFlow{app: a, org: *org, name: *name, public: *public, result: make(chan error, 1)}
+	f := &manifestFlow{app: a, org: *org, name: *name, public: *public, issues: *issues, pulls: *pulls, result: make(chan error, 1)}
 	var err error
 	switch {
 	case f.org != "" && !orgName.MatchString(f.org):
@@ -221,6 +227,13 @@ func (f *manifestFlow) newURL() string {
 }
 
 func (f *manifestFlow) manifest() appManifest {
+	permissions := map[string]string{"contents": "read", "metadata": "read"}
+	if f.issues {
+		permissions["issues"] = "read"
+	}
+	if f.pulls {
+		permissions["pull_requests"] = "read"
+	}
 	return appManifest{
 		Name:               f.name,
 		URL:                manifestHomepage,
@@ -228,7 +241,7 @@ func (f *manifestFlow) manifest() appManifest {
 		HookAttributes:     hookAttributes{URL: manifestHookURL, Active: false},
 		RedirectURL:        f.base + manifestCallbackPath,
 		Public:             f.public,
-		DefaultPermissions: map[string]string{"contents": "read", "metadata": "read"},
+		DefaultPermissions: permissions,
 		DefaultEvents:      []string{},
 	}
 }

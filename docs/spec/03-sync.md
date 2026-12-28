@@ -153,6 +153,9 @@ redirect of that request is an error, a download gets only the headers the
 answer names for it, and an `https` remote only gets `https` downloads. A
 download without a byte for 2 minutes is given up.
 
+Issues, pull requests and releases (only with `GHM_ARCHIVE_*`) are read after a
+successful sync too, apart from the cycle and its workers: section 13.
+
 Maintenance (after syncs that changed a repository, at most daily per
 repository) uses only non-deleting commands: `git repack -d --geometric=2
 --write-midx`, `git commit-graph write --reachable --split`,

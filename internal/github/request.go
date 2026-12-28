@@ -37,6 +37,8 @@ type call struct {
 	bearer string
 	// scope is the rate-limit scope of the credential.
 	scope string
+	// direct returns a redirect as an error instead of following it.
+	direct bool
 }
 
 // reply is a 2xx response.
@@ -44,6 +46,8 @@ type reply struct {
 	body []byte
 	// next is true when the Link header names a next page.
 	next bool
+	// nextQuery is the query of that page.
+	nextQuery string
 }
 
 // do sends one request and returns the 2xx response. A rate limit (see
@@ -83,7 +87,11 @@ func (c *Client) roundTrip(ctx context.Context, in call) (int, reply, error) {
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "ghmirror")
 	req.Header.Set("Authorization", "Bearer "+in.bearer)
-	resp, err := c.http.Do(req)
+	client := c.http
+	if in.direct {
+		client = c.direct
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		// The error names the URL, which holds no secret; the token is in a
 		// header and net/http never prints headers.
@@ -100,6 +108,7 @@ func (c *Client) roundTrip(ctx context.Context, in call) (int, reply, error) {
 	if left, err := strconv.ParseFloat(resp.Header.Get("X-RateLimit-Remaining"), 64); err == nil {
 		c.metrics.GitHubRateLimitRemaining.Set(left)
 	}
+	c.limiter.note(in.scope, resp.Header)
 	if lim, limited := classify(resp.StatusCode, resp.Header, body); limited {
 		rl := c.limiter.limited(in.endpoint, in.scope, lim, resp.Header, c.clock.Now())
 		c.log.WarnContext(ctx, "github rate limit: pausing", "endpoint", in.endpoint, "status", resp.StatusCode,
@@ -110,7 +119,7 @@ func (c *Client) roundTrip(ctx context.Context, in call) (int, reply, error) {
 		return resp.StatusCode, reply{}, &APIError{Endpoint: in.endpoint, Status: resp.StatusCode, Message: errorMessage(body)}
 	}
 	c.limiter.ok(in.endpoint)
-	return resp.StatusCode, reply{body: body, next: hasNext(resp.Header)}, nil
+	return resp.StatusCode, reply{body: body, next: hasNext(resp.Header), nextQuery: nextQuery(resp.Header)}, nil
 }
 
 // hasNext reports whether a Link header names a next page. The end of a
@@ -146,6 +155,22 @@ func errorMessage(body []byte) string {
 func isStatus(err error, status int) bool {
 	var e *APIError
 	return errors.As(err, &e) && e.Status == status
+}
+
+// installationCall sends a request with the installation token in.bearer. A
+// 401 means the token was revoked or expired early: it is replaced once and
+// the request retried once. The token in use afterwards is returned.
+func (c *Client) installationCall(ctx context.Context, installationID int64, in call) (reply, string, error) {
+	in.scope = ScopeInstallation(installationID)
+	res, err := c.do(ctx, in)
+	if !isStatus(err, http.StatusUnauthorized) {
+		return res, in.bearer, err
+	}
+	if in.bearer, err = c.RefreshToken(ctx, installationID, in.bearer); err != nil {
+		return reply{}, "", err
+	}
+	res, err = c.do(ctx, in)
+	return res, in.bearer, err
 }
 
 // appCall sends a request authenticated as the App.

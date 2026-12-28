@@ -53,7 +53,8 @@ type cycle struct {
 	span  trace.Span
 	// wg counts the work this cycle started.
 	wg sync.WaitGroup
-	// after counts the LFS fetches and measurements it started. They are
+	// after counts the LFS fetches, the reads of issues, pull requests and
+	// releases, and the measurements it started. They are
 	// not part of the cycle: it is finished when the git data is mirrored.
 	after        sync.WaitGroup
 	paused       string

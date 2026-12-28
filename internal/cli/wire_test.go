@@ -108,6 +108,33 @@ func TestCheckAppListsWhatWouldBeMirrored(t *testing.T) {
 	}
 }
 
+// A kind of the archive that is on and may not be read fails the check, and
+// names what to grant where.
+func TestAcceptance_ArchiveOptIn(t *testing.T) {
+	gh := fakegithub.New(t, clock.System{})
+	gh.AddInstallation(1, "acme")
+	gh.AddInstallation(2, "other")
+	gh.Deny(2, "issues")
+	gh.Deny(2, "pull_requests")
+	environ := githubEnviron(gh, t.TempDir(), "GHM_OIDC_ISSUER="+fakeoidc.New(t).URL)
+	for _, tc := range []struct{ on, want string }{
+		{"", ""},
+		{"GHM_ARCHIVE_RELEASES=true", ""},
+		{"GHM_ARCHIVE_ISSUES=true", "installation 2 (other) does not grant read access to Issues (GHM_ARCHIVE_ISSUES)"},
+		{"GHM_ARCHIVE_PULLS=true", "installation 2 (other) does not grant read access to Pull requests (GHM_ARCHIVE_PULLS)"},
+	} {
+		env := environ
+		if tc.on != "" {
+			env = append(env[:len(env):len(env)], tc.on)
+		}
+		code, out, _ := runMain(t, env, "check")
+		status, detail := reportLine(t, out, CheckApp)
+		if (code == ExitOK) != (tc.want == "") || (status == "ok") != (tc.want == "") || !strings.Contains(detail, tc.want) {
+			t.Errorf("%q: exit %d, %s %q", tc.on, code, status, detail)
+		}
+	}
+}
+
 // `serve` with the real wiring: the writer runs the scheduler, which
 // discovers through the App and completes a cycle; nothing recovers the
 // repositories a second time.

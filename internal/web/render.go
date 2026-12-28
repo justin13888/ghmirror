@@ -20,7 +20,7 @@ var templateFS embed.FS
 // pageNames are the page templates; each is parsed with the layout.
 var pageNames = []string{
 	"list", "status", "summary", "tree", "blob", "commits", "commit", "refs", "history", "snapshot", "message",
-	"storage", "storage_org", "storage_repo",
+	"storage", "storage_org", "storage_repo", "archive", "thread", "release",
 }
 
 type pageSet map[string]*template.Template
@@ -45,7 +45,8 @@ type page struct {
 	Viewer *Viewer
 	// Repo is set on repository pages: the heading and the tabs.
 	Repo *repoHead
-	// Tab is the active tab: code, commits, refs, history or storage.
+	// Tab is the active tab: code, commits, refs, history, storage, or the
+	// kind of what is archived.
 	Tab  string
 	Data any
 }
@@ -60,13 +61,21 @@ type repoHead struct {
 	Fork     bool
 	// HasData is false when nothing is on disk: the tabs lead nowhere.
 	HasData bool
+	// Archive are the tabs of what is archived.
+	Archive []archivePage
 }
 
 func (rc *repoCtx) head() *repoHead {
-	return &repoHead{
+	head := &repoHead{
 		Name: rc.row.FullName, Links: rc.links, Status: rc.row.Status,
 		Private: rc.row.Private, Archived: rc.row.Archived, Fork: rc.row.Fork, HasData: rc.repo != nil,
 	}
+	for _, kind := range []Kind{KindIssues, KindPulls, KindReleases} {
+		if p := archivePages[kind]; rc.archiveOf(p.Kind) != nil {
+			head.Archive = append(head.Archive, p)
+		}
+	}
+	return head
 }
 
 // render executes a page into memory first, so a template failure is a
