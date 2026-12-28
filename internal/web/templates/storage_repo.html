@@ -30,6 +30,6 @@
 </tr>
 {{end}}</tbody></table></div>
 {{template "sizepager" .Pager}}
-{{if and (not .Pager.NextURL) (lt .Shown .Logged)}}<p class="notice">Only the newest {{.Shown}} of {{.Logged}} snapshots are measured one by one.</p>{{end}}
+{{if and (not .Pager.NextURL) (lt .Shown .Logged)}}<p class="notice">Only the newest {{.Shown}} of {{.Logged}} snapshots are {{if .Unattributed}}listed{{else}}measured one by one{{end}}.</p>{{end}}
 {{else}}<p class="notice">Nothing has been observed in this repository yet.</p>{{end}}
 {{end}}{{end}}{{end}}
