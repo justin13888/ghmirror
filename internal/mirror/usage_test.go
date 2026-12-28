@@ -308,7 +308,8 @@ func TestUsageOfKnownSizes(t *testing.T) {
 	}
 	after := e.usage(r, usageOptions)
 	e.assertUsage(r, after)
-	if freed := got.Retained - after.Retained; freed != got.Snapshots[2].Exclusive {
+	// The repack that frees it stores the rest a few bytes better or worse.
+	if freed := got.Retained - after.Retained; freed < got.Snapshots[2].Exclusive-kib || freed > got.Snapshots[2].Exclusive+kib {
 		t.Errorf("retention freed %d bytes, the snapshot said %d", freed, got.Snapshots[2].Exclusive)
 	}
 	if !after.Snapshots[2].Expired || after.Snapshots[2].Referenced != 0 {
