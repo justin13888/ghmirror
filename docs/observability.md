@@ -99,7 +99,6 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_lfs_disk_total_bytes` | gauge | | Capacity of the volume of the Git LFS objects in bytes, as its guard last measured it. |
 | `ghmirror_lfs_disk_probe_errors_total` | counter | | Failed attempts to measure the volume of the Git LFS objects. |
 | `ghmirror_lfs_requests_total` | counter | `operation`, `outcome` | Requests of Git LFS clients by operation (batch, download) and outcome (ok, not_found, refused, unsynced, busy, canceled, error). |
-
 | `ghmirror_archive_syncs_total` | counter | `kind`, `outcome` | Reads of a repository's issues, pull requests or releases by kind (issue, pull, release) and outcome (ok, error, canceled: cut short by a shutdown or GitHub's rate limit). |
 | `ghmirror_archive_versions_total` | counter | `kind` | Versions of issues, pull requests and releases stored by kind (issue, pull, release). |
 | `ghmirror_archive_asset_bytes_total` | counter | | Bytes of release assets fetched and stored. |

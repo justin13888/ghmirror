@@ -221,8 +221,6 @@ func TestAppManifestFlow(t *testing.T) {
 	}
 }
 
-// A redirect whose state is not ours exchanges nothing and does not end the
-// flow; the command keeps waiting until it is interrupted.
 // The App asks for no more than it is told to.
 func TestAppManifestArchivePermissions(t *testing.T) {
 	for _, tc := range []struct {
@@ -246,6 +244,8 @@ func TestAppManifestArchivePermissions(t *testing.T) {
 	}
 }
 
+// A redirect whose state is not ours exchanges nothing and does not end the
+// flow; the command keeps waiting until it is interrupted.
 func TestAppManifestWrongState(t *testing.T) {
 	m := startManifest(t, nil)
 	base := m.localURL()
