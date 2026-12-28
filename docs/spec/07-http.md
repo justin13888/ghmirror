@@ -109,11 +109,13 @@ links are kept only to `http`, `https`, `mailto` or a path inside the
 repository, relative images load from the raw route and remote ones become
 plain links. A README over 64 KiB, or one nested beyond what prose produces
 (more than 32 levels of block quotes or list markers on a line, or of
-unclosed brackets or parentheses in a paragraph), is shown as text: the
-parser's worst cases are quadratic. File pages are highlighted with CSS
-classes, up to 256 KiB (1 MiB plain); a file of more than 20,000 lines, or
-of more than 2,000 lines averaging under 16 bytes, is printed in one block
-without per-line markup, so a page is never much larger than its file.
+unclosed brackets or parentheses in a paragraph), or whose tables come to
+more than 65,536 cells once short rows are padded, is shown as text: such
+input can cost the square of its size in time or output. File pages are
+highlighted with CSS classes, up to 256 KiB (1 MiB plain); a file of more
+than 20,000 lines, or of more than 2,000 lines averaging under 16 bytes, is
+printed in one block without per-line markup, so a page is never much larger
+than its file.
 Markdown and highlighting run two at a time with 2 seconds each; past
 either bound the content is shown plain, and rendered READMEs are cached by
 blob. A file on which one attempt to match one highlighting rule takes over

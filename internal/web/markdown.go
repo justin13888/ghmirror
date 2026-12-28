@@ -8,45 +8,64 @@ import (
 	"path"
 	"strings"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/renderer/html"
+	"github.com/yuin/goldmark/v2/text"
 
 	"github.com/justin13888/ghmirror/internal/mirror"
 )
 
-// markdown renders READMEs. Raw HTML is not enabled (goldmark drops it
-// unless asked otherwise), and table alignment uses the align attribute
-// because the content security policy forbids inline styles.
-var markdown = goldmark.New(goldmark.WithExtensions(
-	extension.NewTable(extension.WithTableCellAlignMethod(extension.TableCellAlignAttribute)),
-	extension.Strikethrough,
-	extension.Linkify,
-	extension.TaskList,
-))
+// markdownParser and markdownRenderer render READMEs. Raw HTML is not
+// enabled (goldmark drops it unless asked otherwise), and table alignment
+// uses the align attribute because the content security policy forbids
+// inline styles. Both are safe for concurrent use.
+var (
+	markdownParser = parser.New(parser.WithExtensions(
+		extension.NewTableParser(),
+		extension.NewStrikethroughParser(),
+		extension.NewLinkifyParser(),
+		extension.NewTaskListItemParser(),
+	))
+	markdownRenderer = html.New(html.WithExtensions(
+		extension.NewTableHTMLRenderer(extension.WithTableCellAlignMethod(extension.TableCellAlignAttribute)),
+		extension.NewStrikethroughHTMLRenderer(),
+		extension.NewTaskListItemHTMLRenderer(),
+	))
+)
 
 const (
 	// maxMarkdown is the largest README rendered as markdown; a larger one
-	// is shown as text. Goldmark's worst cases grow with the square of the
-	// input.
+	// is shown as text. Goldmark's worst case, a table, grows with the
+	// square of the input.
 	maxMarkdown = 64 << 10
 	// maxMarkdownNesting is how deep block quotes and list items, or open
 	// brackets and parentheses within one paragraph, may go before a
 	// document is taken for an attack on the parser rather than prose.
 	maxMarkdownNesting = 32
+	// maxMarkdownCells is how many table cells a document may render to.
+	// Every row is padded to the width of its table, so a wide table with
+	// short rows renders to gigabytes. A table whose rows are written out
+	// takes at least a byte per cell and never gets here.
+	maxMarkdownCells = maxMarkdown
 )
 
-// markdownHostile reports input shaped to make the parser slow: container
-// markers or unclosed link syntax nested far beyond what writing produces.
-// It errs on the side of refusing; the cost of a refusal is a README shown
-// as text.
+// markdownHostile reports input shaped to make the parser slow or its
+// output huge: container markers or unclosed link syntax nested far beyond
+// what writing produces, or tables of mostly missing cells. It errs on the
+// side of refusing; the cost of a refusal is a README shown as text.
 func markdownHostile(src []byte) bool {
-	brackets, parens := 0, 0
+	brackets, parens, columns, cells := 0, 0, 0, 0
 	for line := range bytes.SplitSeq(src, []byte{'\n'}) {
-		if len(bytes.TrimSpace(line)) == 0 {
-			brackets, parens = 0, 0 // inline syntax ends with the paragraph
+		// Only what the parser takes for a blank line: Unicode spaces are text.
+		if len(bytes.Trim(line, " \t\r")) == 0 {
+			brackets, parens, columns = 0, 0, 0 // inline syntax and tables end with the paragraph
 			continue
+		}
+		columns = max(columns, tableColumns(line))
+		if cells += columns; cells > maxMarkdownCells {
+			return true
 		}
 		if containerDepth(line) > maxMarkdownNesting {
 			return true
@@ -68,6 +87,22 @@ func markdownHostile(src []byte) bool {
 		}
 	}
 	return false
+}
+
+// tableColumns returns the number of columns a table delimiter row sets,
+// zero for any other line.
+func tableColumns(line []byte) int {
+	line = bytes.TrimLeft(line, "> \t")
+	if bytes.IndexByte(line, '|') < 0 || len(bytes.Trim(line, "|-: \t\r")) != 0 {
+		return 0
+	}
+	columns := 0
+	for i, c := range line {
+		if c == '-' && (i == 0 || line[i-1] != '-') {
+			columns++
+		}
+	}
+	return columns
 }
 
 // containerDepth counts the block quote and list markers a line opens
@@ -99,16 +134,16 @@ func (h *Handler) markdown(ctx context.Context, key string, src []byte, links md
 		h.renders.fallback(renderMarkdownKind)
 		return "", false
 	}
-	if html, ok := h.renders.cached(key); ok {
-		return html, true
+	if out, ok := h.renders.cached(key); ok {
+		return out, true
 	}
-	html, ok := h.renders.run(ctx, renderMarkdownKind, func(<-chan struct{}) template.HTML {
+	out, ok := h.renders.run(ctx, renderMarkdownKind, func(<-chan struct{}) template.HTML {
 		return renderMarkdown(src, links) // goldmark cannot be stopped part-way
 	})
 	if ok {
-		h.renders.store(key, html)
+		h.renders.store(key, out)
 	}
-	return html, ok
+	return out, ok
 }
 
 // mdLinks resolves the links of a markdown file at dir in rev.
@@ -179,7 +214,7 @@ func (m mdLinks) resolve(dest string, image bool) (target string, remote, ok boo
 // no raw HTML, links only to safe schemes or into the repository, and no
 // image fetched from anywhere but this server.
 func renderMarkdown(src []byte, links mdLinks) template.HTML {
-	doc := markdown.Parser().Parse(text.NewReader(src))
+	doc := markdownParser.Parse(src)
 	var replace []ast.Node
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -187,23 +222,24 @@ func renderMarkdown(src []byte, links mdLinks) template.HTML {
 		}
 		switch node := n.(type) {
 		case *ast.Link:
-			if target, _, ok := links.resolve(string(node.Destination), false); ok {
-				node.Destination = []byte(target)
+			if target, _, ok := links.resolve(node.Destination.Value(src), false); ok {
+				node.Destination = literal(target)
 			} else {
 				replace = append(replace, n)
 			}
 		case *ast.Image:
-			target, remote, ok := links.resolve(string(node.Destination), true)
+			target, remote, ok := links.resolve(node.Destination.Value(src), true)
 			if ok && !remote {
-				node.Destination = []byte(target)
+				node.Destination = literal(target)
+				// The renderer leaves code spans and autolinks out of the alt text.
+				label := plainText(node, src)
+				node.RemoveChildren()
+				node.AppendChild(ast.NewText(literal(label)))
 			} else {
 				replace = append(replace, n)
 			}
 		case *ast.AutoLink:
-			if node.AutoLinkType == ast.AutoLinkEmail {
-				break // rendered as mailto: by goldmark itself
-			}
-			if _, remote, ok := links.resolve(string(node.URL(src)), false); !ok || !remote {
+			if _, remote, ok := links.resolve(node.Destination.Value(src), false); !ok || !remote {
 				replace = append(replace, n)
 			}
 		}
@@ -213,12 +249,18 @@ func renderMarkdown(src []byte, links mdLinks) template.HTML {
 		demote(n, src, links)
 	}
 	var buf bytes.Buffer
-	if err := markdown.Renderer().Render(&buf, src, doc); err != nil {
+	if err := markdownRenderer.Render(&buf, src, doc); err != nil {
 		return template.HTML(template.HTMLEscapeString(string(src))) //nolint:gosec // G203: escaped just here
 	}
 	// Safe to mark as HTML: goldmark escapes all text and attribute values
 	// and was not given WithUnsafe, and every URL was vetted above.
 	return template.HTML(buf.String()) //nolint:gosec // G203: see above
+}
+
+// literal is a node value taken as it is: already decoded, so that nothing
+// in it is read as an escape or a character reference again.
+func literal(s string) text.SingleLineValue {
+	return text.NewSingleLineValueFromString(s, text.IdentityDecoder)
 }
 
 // demote replaces a link or image that may not be rendered as such. A
@@ -231,25 +273,21 @@ func demote(n ast.Node, src []byte, links mdLinks) {
 	}
 	label := plainText(n, src)
 	if img, ok := n.(*ast.Image); ok {
-		if target, remote, ok := links.resolve(string(img.Destination), true); ok && remote {
+		if target, remote, ok := links.resolve(img.Destination.Value(src), true); ok && remote {
 			if label == "" {
 				label = "image"
 			}
-			link := ast.NewLink()
-			link.Destination = []byte(target)
-			link.AppendChild(link, ast.NewString([]byte(label)))
-			parent.ReplaceChild(parent, n, link)
+			link := ast.NewLink(literal(target))
+			link.AppendChild(ast.NewText(literal(label)))
+			parent.ReplaceChild(n, link)
 			return
 		}
 	}
-	parent.ReplaceChild(parent, n, ast.NewString([]byte(label)))
+	parent.ReplaceChild(n, ast.NewText(literal(label)))
 }
 
-// plainText collects the text under a node.
+// plainText collects the text under a node, decoded.
 func plainText(n ast.Node, src []byte) string {
-	if auto, ok := n.(*ast.AutoLink); ok {
-		return string(auto.Label(src))
-	}
 	var b strings.Builder
 	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -257,9 +295,14 @@ func plainText(n ast.Node, src []byte) string {
 		}
 		switch t := c.(type) {
 		case *ast.Text:
-			b.Write(t.Segment.Value(src))
-		case *ast.String:
-			b.Write(t.Value)
+			b.WriteString(t.Value.Value(src))
+			if t.SoftLineBreak() || t.HardLineBreak() {
+				b.WriteByte('\n')
+			}
+		case *ast.CodeSpan:
+			b.WriteString(t.Value.Value(src))
+		case *ast.AutoLink:
+			b.WriteString(t.Label.Value(src))
 		}
 		return ast.WalkContinue, nil
 	})

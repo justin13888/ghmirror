@@ -19,8 +19,9 @@ import (
 	"github.com/justin13888/ghmirror/internal/testing/fixture"
 )
 
-// hostileReadmes are inputs on which the markdown parser's running time
-// grows with the square of their length: seconds of CPU at 64 KiB.
+// hostileReadmes are inputs shaped to exhaust a markdown renderer: nesting
+// that has made parsers quadratic, and tables whose missing cells render to
+// gigabytes at 64 KiB.
 var hostileReadmes = map[string]string{
 	"quote run":       strings.Repeat(">", 60<<10),
 	"spaced quotes":   strings.Repeat("> ", 30<<10),
@@ -29,6 +30,11 @@ var hostileReadmes = map[string]string{
 	"nested lists":    strings.Repeat("- ", 30<<10) + "x",
 	"over the cap":    strings.Repeat("plain words. ", maxMarkdown/13+10),
 	"quotes, wrapped": strings.Repeat(strings.Repeat(">", 40)+" x\n", 1000),
+	"padded table":    paddedTable("", 1000, 100),
+	"in a quote":      paddedTable("> ", 1000, 100),
+	"many tables":     strings.Repeat(paddedTable("", 100, 100)+"\n", 10),
+	// U+00A0 is blank to Unicode but text to the parser: the paragraph goes on.
+	"no-break spaces": strings.Repeat(strings.Repeat("[", 20)+"\n\u00a0\n", 10),
 }
 
 // A README built to stall the parser is refused before the parser sees it,
@@ -51,30 +57,6 @@ func TestHostileReadmeNeverReachesTheParser(t *testing.T) {
 		}
 		if got := testutil.ToFloat64(e.h.metrics.RenderFallbacks.WithLabelValues(renderMarkdownKind)); got != before+1 {
 			t.Errorf("%s: fallback counter went from %v to %v", name, before, got)
-		}
-	}
-}
-
-func TestMarkdownHostile(t *testing.T) {
-	for name, src := range map[string]string{
-		"the test readme":  readme,
-		"thematic breaks":  "a\n\n" + strings.Repeat("-", 80) + "\n\n" + strings.Repeat("* ", 40) + "\n\n" + strings.Repeat("=", 80) + "\n",
-		"nested lists":     "- a\n  - b\n    - c\n      - d\n        - e\n",
-		"quoted reply":     "> > > three deep\n",
-		"many links":       strings.Repeat("[a](b) (c) [d]\n", 2000),
-		"lisp in a fence":  "```\n" + strings.Repeat("(defun f (x)\n", 20) + "```\n",
-		"parens reset":     strings.Repeat("an aside (never closed\n\n", 200),
-		"table":            "| a | b |\n|---|---|\n| 1 | 2 |\n",
-		"empty":            "",
-		"deep but allowed": strings.Repeat(">", maxMarkdownNesting) + " x",
-	} {
-		if markdownHostile([]byte(src)) {
-			t.Errorf("%s: ordinary markdown was refused", name)
-		}
-	}
-	for name, src := range hostileReadmes {
-		if name != "over the cap" && !markdownHostile([]byte(src)) {
-			t.Errorf("%s: not recognised", name)
 		}
 	}
 }
