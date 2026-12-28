@@ -6,7 +6,7 @@
 #
 # The Go version must equal the one in mise.toml; `mise run chart:invariants`
 # fails when they differ. Dependabot keeps the tags and digests current.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS
 ARG TARGETARCH
 # The release version (vX.Y.Z). Empty for a development build, which then
@@ -21,7 +21,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/justin13888/ghmirror/internal/version.Version=${VERSION}" \
       -o /out/ghmirror ./cmd/ghmirror
 
-FROM docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG VERSION=""
 LABEL org.opencontainers.image.title="ghmirror" \
       org.opencontainers.image.description="Read-only GitHub mirror with retained history, served over HTTP" \

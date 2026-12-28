@@ -1,8 +1,8 @@
 // Git hooks. Every step calls a `mise run <task>` so hooks, CI and a human at a
 // terminal run the same command. Installed by `mise install` (postinstall).
-amends "package://github.com/jdx/hk/releases/download/v2.12.0/hk@2.12.0#/Config.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.19.0/hk@2.19.0#/Config.pkl"
 
-min_hk_version = "2.12.0"
+min_hk_version = "2.19.0"
 default_branch = "origin/master"
 
 hooks {
