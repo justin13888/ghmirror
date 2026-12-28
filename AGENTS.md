@@ -13,10 +13,11 @@ when behaviour changes.
   section 11 says which package owns what.
 - `internal/testing/*`: fakes for the GitHub API, upstream git and OIDC.
 - `charts/ghmirror`: the Helm chart. `test/e2e`: binary and cluster end-to-end.
-- `mise.toml`: every command hooks and CI run. Add a check there, never as a
-  raw command in `hk.pkl` or a workflow.
-- `vibe-check.toml`: how CI runs those checks. Every task `check` depends on
-  must be covered there; `test/acceptance/ci_parity_test.go` enforces it.
+- `mise.toml`: every check and tool version. Add a check there, never as a raw
+  command in `hk.pkl` or a workflow.
+- `vibe-check.toml`: how CI covers those checks: vibe-check's own command line
+  for some tools, the mise task for the rest. `check`'s list and this file must
+  agree; `test/acceptance/ci_parity_test.go` enforces it.
 
 ## Quality
 

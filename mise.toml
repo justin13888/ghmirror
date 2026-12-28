@@ -1,7 +1,10 @@
-# Single source of truth for every command the git hooks and CI run.
-# Add a check by adding a task here, to `check`'s list, and to vibe-check.toml
-# (test/acceptance/ci_parity_test.go fails until all three agree), never by
-# writing a raw command into a hook or a workflow.
+# The project's checks and the tools they use. The pre-push hook runs `check`;
+# CI covers it through vibe-check, which runs some of the same tools with its
+# own command lines and the remaining tasks as they are here.
+# Add a check by adding a task here, to `check`'s list, and to vibe-check.toml,
+# never by writing a raw command into a hook or a workflow.
+# test/acceptance/ci_parity_test.go fails when `check`'s list and
+# vibe-check.toml disagree.
 # Tool versions are exact and locked in mise.lock.
 min_version = "2026.10.0"
 

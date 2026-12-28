@@ -11,8 +11,8 @@ concurrency:
 env:
   MISE_LOCKED: "1"
 jobs:
-  # Everything `mise run check` runs, plus the commit messages and the pull
-  # request title. vibe-check.toml lists the checks.
+  # Covers everything `mise run check` does, plus the commit messages and the
+  # pull request title. vibe-check.toml lists the checks.
   vibe-check:
     name: vibe-check
     runs-on: ubuntu-24.04

@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ var builtins = map[string][]string{
 var (
 	checkTask = regexp.MustCompile(`(?ms)^\[tasks\.check\]$.*?^depends = \[$(.*?)^\]$`)
 	taskTable = regexp.MustCompile(`(?m)^\[tasks\.(?:"([^"]+)"|([\w-]+))\]$`)
+	titleTask = regexp.MustCompile(`(?ms)^\[tasks\."commits:title"\]$.*?^run = """$\n(.*?)^"""$`)
 	quoted    = regexp.MustCompile(`"([^"]+)"`)
 )
 
@@ -68,8 +70,39 @@ func settings(text string) []string {
 	return out
 }
 
-// TestCIRunsEveryTaskOfCheck holds vibe-check.toml, which CI runs, to
-// `mise run check`, which the pre-push hook runs.
+// TestCommitsTitleNeedsATitleInCI runs the script of commits:title without a
+// title: that passes, unless CI never handed PR_TITLE over.
+func TestCommitsTitleNeedsATitleInCI(t *testing.T) {
+	m := titleTask.FindStringSubmatch(read(t, "mise.toml"))
+	if m == nil {
+		t.Fatal("mise.toml: no script in the commits:title task; its form changed")
+	}
+	for _, tc := range []struct {
+		name string
+		env  []string
+		code int
+		says string
+	}{
+		{"unset in CI", []string{"CI=true"}, 1, "PR_TITLE is not set"},
+		{"empty in CI, as on a push", []string{"CI=true", "PR_TITLE="}, 0, "no pull request title to check"},
+		{"unset locally", []string{"CI="}, 0, "no pull request title to check"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "sh", "-ec", m[1])
+			cmd.Env = tc.env
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil {
+				t.Fatal(err)
+			}
+			if code := cmd.ProcessState.ExitCode(); code != tc.code || !strings.Contains(string(out), tc.says) {
+				t.Errorf("exit %d with %q, want exit %d with %q", code, out, tc.code, tc.says)
+			}
+		})
+	}
+}
+
+// TestCIRunsEveryTaskOfCheck holds vibe-check.toml, which CI runs, and
+// `mise run check`, which the pre-push hook runs, to the same tasks.
 func TestCIRunsEveryTaskOfCheck(t *testing.T) {
 	mise := read(t, "mise.toml")
 	m := checkTask.FindStringSubmatch(mise)
@@ -112,6 +145,12 @@ func TestCIRunsEveryTaskOfCheck(t *testing.T) {
 			if !slices.Contains(config, s) {
 				t.Errorf("vibe-check.toml lacks %s, which covers %q in CI", s, task)
 			}
+		}
+	}
+	for task := range commands {
+		// Only CI has a pull request title to check.
+		if task != "commits:title" && !slices.Contains(tasks, task) {
+			t.Errorf("`mise run check` does not run %q, which CI does: add it to check's depends in mise.toml", task)
 		}
 	}
 	for task := range builtins {
