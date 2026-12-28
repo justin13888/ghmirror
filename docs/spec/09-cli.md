@@ -39,11 +39,21 @@ usage error. Errors are one line on stderr, output on stdout, logs JSON on stder
   time before the first snapshot, including any before 1970, is an error.
   `refs-at` prints the snapshot's `refs` file (section 4) and names the snapshot on
   stderr, also for an expired one, which `export` refuses, as it does a terminal.
-- `app-manifest [--org <name>] [--name <app>] [--out <dir>] [--listen <addr>]
+- `app-manifest [--org <name>] [--name <app>] [--out <dir>] [--public]
+  [--listen <addr>] [--allow-non-loopback] [--callback-url <url>]
   [--github-url <url>] [--github-api-url <url>]` serves, on a loopback
-  address, a page whose single button posts the App manifest to GitHub: a
-  private App with `contents: read` and `metadata: read`, no events, an
-  inactive webhook. The page's path contains a random token only the terminal
+  address, a page whose single button posts the App manifest to GitHub: an
+  App with `contents: read` and `metadata: read`, no events, an inactive
+  webhook. The App is private, installable only on the account that owns it,
+  unless `--public` is given; anyone can install a public App, so the next
+  steps the command prints then include `GHM_INCLUDE`.
+  A `--listen` address that is not loopback (for a published container port)
+  is refused without both `--allow-non-loopback` and `--callback-url`.
+  `--callback-url` is where the browser reaches the listener: always
+  `http://`, a loopback address or `localhost`, and a port, because GitHub's
+  redirect carries the code there unencrypted. The printed URL and the redirect
+  use it, the command also prints where it listens, and a request with any
+  other `Host` is refused (`421`). The page's path contains a random token only the terminal
   shows (`/` is `404`). GitHub's redirect is accepted only as a `GET` with
   this run's state; its code is exchanged once for the App's ID and key,
   written to `<out>/ghmirror-app-id` and `<out>/ghmirror-app.private-key.pem`
