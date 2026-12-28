@@ -38,6 +38,10 @@ const (
 	maxError = 500
 )
 
+// errOff ends a read of issues or pull requests that the repository has turned
+// off. It is no failure.
+var errOff = errors.New("archive: turned off upstream")
+
 // ErrNoRoom means that storing more would take the volume below its minimum.
 var ErrNoRoom = errors.New("archive: not enough free space on the volume")
 
@@ -219,6 +223,10 @@ func (r *reader) read(ctx context.Context) error {
 	} else {
 		err = r.threads(ctx)
 	}
+	if errors.Is(err, errOff) {
+		r.log.DebugContext(ctx, "archive: turned off upstream", "repo_id", r.repoID, "kind", string(r.kind))
+		err = nil
+	}
 	return errors.Join(err, r.failed)
 }
 
@@ -275,8 +283,19 @@ func (r *reader) put(ctx context.Context, doc *Document) error {
 	return nil
 }
 
-// deleted notes that an item is gone upstream.
+// deleted notes that an item is gone upstream. In a repository that was
+// renamed during the read, is not readable any more or has turned the kind
+// off, everything looks gone: that ends the read instead.
 func (r *reader) deleted(ctx context.Context, number int64) error {
+	now, err := r.gh.Features(ctx, r.ref)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s %d is not there, nor is the repository: %w", r.kind, number, err)
+	case now.ID != r.repoID:
+		return fmt.Errorf("%s %d is not there: %s is another repository now", r.kind, number, r.ref.FullName)
+	case r.kind == state.ArchiveIssue && !now.Issues, r.kind == state.ArchivePull && !now.Pulls:
+		return errOff
+	}
 	r.log.InfoContext(ctx, "archive: gone upstream", "repo_id", r.repoID, "kind", string(r.kind), "number", number)
 	return r.state.SetArchiveDeleted(ctx, r.repoID, r.kind, number, r.clock.Now())
 }

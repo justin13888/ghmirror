@@ -63,6 +63,9 @@ type Server struct {
 	// storage is where release assets are downloaded from.
 	contents map[int64]*contents
 	storage  *httptest.Server
+	// renamed maps the names repositories had before UpdateRepo, in lower
+	// case, to their IDs.
+	renamed map[string]int64
 	// quota is what SetQuota set.
 	quota http.Header
 }
@@ -78,7 +81,7 @@ func New(tb testing.TB, clk clock.Clock) *Server {
 	}
 	s := &Server{
 		tb: tb, clock: clk, key: k, lifetime: time.Hour,
-		installs: map[int64]*installation{}, tokens: map[string]*issuedToken{},
+		installs: map[int64]*installation{}, tokens: map[string]*issuedToken{}, renamed: map[string]int64{},
 	}
 	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = s.http.URL
@@ -146,7 +149,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		defer s.mu.Unlock()
 		s.calls = append(s.calls, Call{Endpoint: endpoint, Page: page, Status: rec.status})
 	}()
-	if endpoint == Repositories || strings.HasPrefix(endpoint, "/repos/") {
+	if endpoint == Repositories || strings.HasPrefix(endpoint, OneRepo) {
 		s.mu.Lock()
 		if t, ok := s.tokens[bearer(r)]; ok {
 			installID = t.installation

@@ -66,7 +66,7 @@ func (r *reader) threads(ctx context.Context) error {
 	})
 	var api *github.APIError
 	if errors.As(err, &api) && api.Status == http.StatusGone {
-		return nil // the repository has no issues, or not any more: nothing is known to be deleted
+		return errOff // github.com lists the pull requests instead; see deleted
 	}
 	if err != nil {
 		return err

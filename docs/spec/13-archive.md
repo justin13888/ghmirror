@@ -54,8 +54,10 @@ of the repository's sync.
    move its issue. What has changed is fetched whole.
 2. Once a day the listings are read to their end. An item that is missing, or has
    another number of comments than stored, is asked for by itself; `404`, `410`
-   or a move to another repository means that it is deleted. The absence from a
-   listing alone never does, nor does a repository whose issues are turned off.
+   or a move to another repository means that it is deleted, once the repository
+   itself has been asked for: if it has another name by now, cannot be read or
+   has turned issues or pull requests off, the read ends and deletes nothing.
+   The absence from a listing alone never means that.
 3. Releases are listed whole each time, and assets not stored yet are
    downloaded. A download without a byte for 2 minutes is given up.
 

@@ -127,6 +127,33 @@ func (c *Client) Repositories(ctx context.Context, installationID int64) ([]Repo
 	return out, nil
 }
 
+// Features is what a repository is, and has turned on.
+type Features struct {
+	ID            int64
+	Issues, Pulls bool
+}
+
+// Features asks for a repository by its name. One that was renamed is an
+// error like any other that is not there.
+func (c *Client) Features(ctx context.Context, r RepoRef) (Features, error) {
+	res, err := c.repoCall(ctx, r, epRepo, 0, "")
+	if err != nil {
+		return Features{}, err
+	}
+	var raw struct {
+		ID     int64 `json:"id"`
+		Issues *bool `json:"has_issues"`
+		Pulls  *bool `json:"has_pull_requests"` // not every GitHub Enterprise Server has it
+	}
+	if err := json.Unmarshal(res.body, &raw); err != nil {
+		return Features{}, fmt.Errorf("github: %s: decode: %w", epRepo, err)
+	}
+	if raw.ID <= 0 || raw.Issues == nil {
+		return Features{}, fmt.Errorf("github: %s: id or has_issues is missing", epRepo)
+	}
+	return Features{ID: raw.ID, Issues: *raw.Issues, Pulls: raw.Pulls == nil || *raw.Pulls}, nil
+}
+
 // repositoryPage fetches one page with the installation token. The token in
 // use afterwards is returned.
 func (c *Client) repositoryPage(ctx context.Context, installationID int64, tok string, page int) (reply, string, error) {

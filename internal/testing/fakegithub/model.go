@@ -106,14 +106,19 @@ func (s *Server) RemoveRepo(repoID int64) {
 	}
 }
 
-// UpdateRepo changes a repository in place: a rename, or a flag flip.
+// UpdateRepo changes a repository in place: a rename, after which the old
+// name redirects as on GitHub, or a flag flip.
 func (s *Server) UpdateRepo(repoID int64, change func(*Repo)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, inst := range s.installs {
 		for i := range inst.repos {
 			if inst.repos[i].ID == repoID {
+				old := inst.repos[i].FullName
 				change(&inst.repos[i])
+				if !strings.EqualFold(old, inst.repos[i].FullName) {
+					s.renamed[strings.ToLower(old)] = repoID
+				}
 				return
 			}
 		}

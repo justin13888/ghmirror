@@ -76,8 +76,8 @@ type Release struct {
 type contents struct {
 	threads  []Thread
 	releases []Release
-	// disabled: the repository has no issues.
-	disabled bool
+	// issuesOff and pullsOff: the repository has them turned off.
+	issuesOff, pullsOff bool
 }
 
 func (s *Server) contentsOf(repoID int64) *contents {
@@ -104,13 +104,6 @@ func (s *Server) DeleteThread(repoID, number int64) {
 	defer s.mu.Unlock()
 	c := s.contentsOf(repoID)
 	c.threads = slices.DeleteFunc(c.threads, func(o Thread) bool { return o.Number == number })
-}
-
-// DisableIssues turns the issues of a repository off.
-func (s *Server) DisableIssues(repoID int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.contentsOf(repoID).disabled = true
 }
 
 // SetRelease publishes a release, or replaces it.
@@ -147,7 +140,7 @@ func (i *installation) permissions() map[string]string {
 }
 
 var (
-	repoPath  = regexp.MustCompile(`^/repos/([^/]+/[^/]+)/(.+)$`)
+	repoPath  = regexp.MustCompile(`^/repos/([^/]+/[^/]+)(?:/(.+))?$`)
 	pathID    = regexp.MustCompile(`/([0-9]+)(/|$)`)
 	templates = []string{
 		Issues, Issue, IssueComments, AllComments, Pulls, Pull, Reviews, PullComments, AllPullComments,
@@ -160,6 +153,9 @@ func archiveRoute(r *http.Request) (endpoint, repo string, id int64) {
 	m := repoPath.FindStringSubmatch(r.URL.Path)
 	if m == nil || r.Method != http.MethodGet {
 		return "", "", 0
+	}
+	if m[2] == "" {
+		return OneRepo, m[1], 0
 	}
 	rest := m[2]
 	if n := pathID.FindStringSubmatch("/" + rest); n != nil {
@@ -257,7 +253,7 @@ func (c *contents) allSaid(repo string, onDiffs bool) []map[string]any {
 		json map[string]any
 	}
 	var all []entry
-	for _, t := range c.threads {
+	for _, t := range c.listed() {
 		from := t.Comments
 		if onDiffs {
 			from = t.ReviewComments
@@ -288,6 +284,9 @@ func (s *Server) archive(w http.ResponseWriter, r *http.Request, page int) {
 	}
 	i := slices.IndexFunc(inst.repos, func(r Repo) bool { return strings.EqualFold(r.FullName, name) })
 	if i < 0 {
+		if s.redirect(w, r, inst, name) {
+			return
+		}
 		refuse(http.StatusNotFound, "Not Found")
 		return
 	}
@@ -301,8 +300,7 @@ func (s *Server) archive(w http.ResponseWriter, r *http.Request, page int) {
 		refuse(http.StatusForbidden, "Resource not accessible by integration")
 		return
 	}
-	if c.disabled && endpoint == Issues {
-		refuse(http.StatusGone, "Issues has been disabled in this repository.")
+	if c.disabled(w, endpoint, id) {
 		return
 	}
 	listing := func(items []map[string]any) {
@@ -316,8 +314,11 @@ func (s *Server) archive(w http.ResponseWriter, r *http.Request, page int) {
 		listing(out)
 	}
 	switch endpoint {
+	case OneRepo:
+		writeJSON(w, http.StatusOK, c.repoJSON(inst.repos[i]))
+		return
 	case Issues, Pulls:
-		threads := slices.Clone(c.threads)
+		threads := c.listed()
 		slices.SortStableFunc(threads, func(a, b Thread) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 		var out []map[string]any
 		for _, t := range threads {

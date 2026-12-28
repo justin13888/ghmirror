@@ -16,6 +16,7 @@ import (
 // The endpoints of what is archived next to a repository
 // (docs/spec/13-archive.md), as templates for metrics, spans and errors.
 const (
+	epRepo           = "/repos/{repo}"
 	epIssues         = "/repos/{repo}/issues"
 	epIssue          = "/repos/{repo}/issues/{number}"
 	epIssueComments  = "/repos/{repo}/issues/{number}/comments"
@@ -30,8 +31,10 @@ const (
 	epAsset          = "/repos/{repo}/releases/assets/{id}" //nolint:gosec // G101: a path, not a credential
 )
 
-// ErrGone means that upstream has no such issue, pull request, release or asset any
-// more, or has moved it to another repository.
+// ErrGone means that upstream does not have an issue, pull request, release or
+// asset where it was asked for. That is so of everything in a repository that
+// was renamed, or has turned issues off: only Client.Features tells that from
+// a deletion, or a move to another repository.
 var ErrGone = errors.New("github: gone")
 
 // RepoRef is a repository and the installation whose token reads it.
@@ -211,10 +214,17 @@ func (c *Client) CommentRefs(ctx context.Context, r RepoRef, onDiffs bool, page 
 			if err != nil || number <= 0 || i.UpdatedAt.IsZero() {
 				return false, fmt.Errorf("github: %s: a comment without an issue or a time", endpoint)
 			}
-			refs = append(refs, CommentRef{Thread: number, UpdatedAt: i.UpdatedAt, Pull: onDiffs || strings.Contains(i.HTMLURL, "/pull/")})
+			refs = append(refs, CommentRef{Thread: number, UpdatedAt: i.UpdatedAt, Pull: onDiffs || onPull(i.HTMLURL)})
 		}
 		return page(refs)
 	})
+}
+
+// onPull reports whether the page of a comment is that of a pull request:
+// <host>/<owner>/<repo>/pull/<number>, where the names may be "pull" too.
+func onPull(page string) bool {
+	u, err := url.Parse(page)
+	return err == nil && path.Base(path.Dir(u.Path)) == "pull"
 }
 
 // Thread returns an issue or a pull request with its comments and reviews,

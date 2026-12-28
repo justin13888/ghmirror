@@ -32,7 +32,9 @@ type env struct {
 	dir  *Dir
 	logs strings.Builder
 	full atomic.Bool
-	a    *Archive
+	// onRoom runs once, just before something is stored.
+	onRoom func()
+	a      *Archive
 }
 
 // newEnv has the repository acme/app (ID 1), of which the kinds are read.
@@ -52,11 +54,19 @@ func newEnv(t *testing.T, kinds ...state.ArchiveKind) *env {
 	})
 	e.must(err)
 	e.a, err = New(Options{
-		State: e.State, Dir: e.dir, GitHub: client, Kinds: kinds, Room: func(uint64) bool { return !e.full.Load() },
+		State: e.State, Dir: e.dir, GitHub: client, Kinds: kinds, Room: e.room,
 		Clock: e.Clock, Logger: log, Metrics: e.Metrics,
 	})
 	e.must(err)
 	return e
+}
+
+func (e *env) room(uint64) bool {
+	if f := e.onRoom; f != nil {
+		e.onRoom = nil
+		f()
+	}
+	return !e.full.Load()
 }
 
 func (e *env) must(err error) {

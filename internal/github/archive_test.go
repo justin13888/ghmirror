@@ -103,6 +103,51 @@ func TestThreadAndComments(t *testing.T) {
 	}
 }
 
+// The names of the owner and the repository say nothing about a comment.
+func TestCommentsOfARepositoryNamedPull(t *testing.T) {
+	e := newEnv(t)
+	e.gh.AddInstallation(1, "pull")
+	e.gh.AddRepo(1, fakegithub.Repo{ID: 1, FullName: "pull/pull"})
+	for n, pull := range []bool{false, true} {
+		e.gh.SetThread(1, fakegithub.Thread{Number: int64(n + 1), Pull: pull, UpdatedAt: t0, Comments: []fakegithub.Said{{ID: int64(n + 1), At: t0}}})
+	}
+	got := map[int64]bool{}
+	err := e.c.CommentRefs(context.Background(), RepoRef{1, "pull/pull"}, false, func(page []CommentRef) (bool, error) {
+		for _, c := range page {
+			got[c.Thread] = c.Pull
+		}
+		return true, nil
+	})
+	if err != nil || len(got) != 2 || got[1] || !got[2] {
+		t.Errorf("on pull requests: %v, %v", got, err)
+	}
+}
+
+func TestFeatures(t *testing.T) {
+	e := archiveEnv(t)
+	ctx := context.Background()
+	if got, err := e.c.Features(ctx, ref); err != nil || got != (Features{ID: 10, Issues: true, Pulls: true}) {
+		t.Errorf("features = %+v, %v", got, err)
+	}
+	e.gh.DisableIssues(10)
+	e.gh.DisablePulls(10)
+	if got, err := e.c.Features(ctx, ref); err != nil || got != (Features{ID: 10}) {
+		t.Errorf("turned off: %+v, %v", got, err)
+	}
+	e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.OneRepo, Status: 200}) // a body without the fields
+	if got, err := e.c.Features(ctx, ref); err == nil {
+		t.Errorf("without an ID: %+v", got)
+	}
+	e.gh.Inject(fakegithub.Fault{Endpoint: fakegithub.OneRepo, Garbage: true})
+	if got, err := e.c.Features(ctx, ref); err == nil {
+		t.Errorf("garbage: %+v", got)
+	}
+	e.gh.UpdateRepo(10, func(r *fakegithub.Repo) { r.FullName = "org1/new" })
+	if got, err := e.c.Features(ctx, ref); !isStatus(err, http.StatusMovedPermanently) {
+		t.Errorf("renamed: %+v, %v", got, err)
+	}
+}
+
 func TestReleasesAndAssets(t *testing.T) {
 	e := archiveEnv(t)
 	content := bytes.Repeat([]byte("0123456789"), 100_000)
