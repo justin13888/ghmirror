@@ -20,7 +20,8 @@ import (
 )
 
 // serveEnviron is a complete configuration whose App and OIDC values are
-// dummies: nothing external is contacted by what this package wires.
+// dummies: nothing external is contacted by what this package wires. The
+// client secret has to be a file with something in it; this one will do.
 func serveEnviron(dataDir string, extra ...string) []string {
 	return append([]string{
 		"GHM_APP_ID=1",
@@ -28,7 +29,7 @@ func serveEnviron(dataDir string, extra ...string) []string {
 		"GHM_PUBLIC_URL=https://mirror.example.com",
 		"GHM_OIDC_ISSUER=https://id.example.com",
 		"GHM_OIDC_CLIENT_ID=ghmirror",
-		"GHM_OIDC_CLIENT_SECRET_FILE=testdata/oidc-client-secret",
+		"GHM_OIDC_CLIENT_SECRET_FILE=serve_test.go",
 		"GHM_DATA_DIR=" + dataDir,
 		"GHM_OPS_ADDR=127.0.0.1:0",
 		"GHM_HTTP_ADDR=127.0.0.1:0",
