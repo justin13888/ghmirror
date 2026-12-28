@@ -75,7 +75,7 @@ func render(t *testing.T, args ...string) []object {
 func scenarios(t *testing.T) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(chartDir, "ci", "*-values.yaml"))
-	if err != nil || len(files) < 4 {
+	if err != nil || len(files) < 5 {
 		t.Fatalf("ci scenarios: %v, %v", files, err)
 	}
 	return files

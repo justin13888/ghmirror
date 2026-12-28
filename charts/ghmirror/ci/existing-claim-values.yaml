@@ -1,0 +1,13 @@
+# On a volume claim the chart does not own.
+publicUrl: https://mirror.example.com
+github:
+  appId: 123456
+  privateKey:
+    existingSecret: ghmirror-github-app
+oidc:
+  issuer: https://id.example.com
+  clientId: ghmirror
+  clientSecret:
+    existingSecret: ghmirror-oidc
+persistence:
+  existingClaim: mirror-data

@@ -26,4 +26,6 @@ unconditionally.
 | ApiFailureNoOrphan | A failed or partial listing orphans nothing |
 | AuthRequired | Without a session or clone credential nothing is readable |
 | StrictProvider | With a client key a sign-in works at a provider that refuses a client secret, a request that was not pushed, a wrong `aud`, a reused `jti`, and a missing or wrong DPoP proof |
+| GrowableVolume | Raising `persistence.size` asks for more storage on the same claim, which Helm never deletes |
+| VolumeHandover | Upgrading an installation of chart 0.1.0 is refused before anything changes, until its StatefulSet is gone and its claim is marked to be kept |
 | ReadmeOnly | A new user reaches a working mirror using only the README (against the fakes) |

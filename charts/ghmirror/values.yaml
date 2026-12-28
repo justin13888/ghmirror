@@ -78,10 +78,16 @@ fullnameOverride: ""
 
 persistence:
   # -- Size of the data volume: the repositories plus the retained history.
+  # Raise it to grow the volume, if its StorageClass allows expansion.
+  # Kubernetes refuses to shrink one.
   size: 50Gi
   # -- StorageClass of the data volume. Empty: the cluster default. It must
   # be a real filesystem with working file locks (not NFS without them).
+  # Immutable once the volume exists.
   storageClass: ""
+  # -- Name of an existing PersistentVolumeClaim to use instead of one the
+  # chart makes. `size` and `storageClass` then have no effect.
+  existingClaim: ""
 
 # No CPU limit on purpose: git is bursty and throttling only slows syncs. Set
 # a memory limit that fits your largest repository if you want one.

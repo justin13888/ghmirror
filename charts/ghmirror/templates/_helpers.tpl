@@ -57,9 +57,33 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{ include "ghmirror.name" . }}
 {{- end }}
 
-{{/* Name of the data PersistentVolumeClaim of the single pod. */}}
+{{/*
+Name of the data PersistentVolumeClaim. The chart's own is named as the claim
+the StatefulSet of chart 0.1.0 made, so that an upgrade can keep that one.
+*/}}
 {{- define "ghmirror.pvcName" -}}
-data-{{ include "ghmirror.fullname" . }}-0
+{{- default (printf "data-%s-0" (include "ghmirror.fullname" .)) .Values.persistence.existingClaim }}
+{{- end }}
+
+{{/*
+Refuse, before anything is applied, to upgrade an installation of chart 0.1.0
+that was not migrated. Its StatefulSet cannot be changed in place. Its claim
+may be taken over only once it is marked to be kept: Flux takes ownership of
+existing objects by itself, and a rollback would then delete the claim.
+`lookup` finds nothing without a cluster (helm template, helm lint).
+*/}}
+{{- define "ghmirror.validateMigration" -}}
+{{- $help := "Nothing was changed. Follow \"Upgrading from 0.1.0\" in https://github.com/justin13888/ghmirror#upgrading-from-010" }}
+{{- $name := include "ghmirror.fullname" . }}
+{{- if dig "spec" "volumeClaimTemplates" list (lookup "apps/v1" "StatefulSet" .Release.Namespace $name) }}
+{{- fail (printf "\n\nghmirror: StatefulSet %s was made by chart 0.1.0 and cannot be upgraded in place. %s\n" $name $help) }}
+{{- end }}
+{{- if not .Values.persistence.existingClaim }}
+{{- $pvc := lookup "v1" "PersistentVolumeClaim" .Release.Namespace (include "ghmirror.pvcName" .) }}
+{{- if and $pvc (ne (dig "metadata" "annotations" "helm.sh/resource-policy" "" $pvc) "keep") }}
+{{- fail (printf "\n\nghmirror: PersistentVolumeClaim %s exists without the annotation helm.sh/resource-policy=keep, so Helm could delete it. %s\n" (include "ghmirror.pvcName" .) $help) }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*

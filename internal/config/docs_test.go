@@ -116,7 +116,7 @@ func TestReadmeConfigurationTableStatesTheRealDefaults(t *testing.T) {
 	}
 	for _, name := range []string{
 		"include", "exclude", "skipArchived", "skipForks", "pollInterval", "retention", "minFree",
-		"persistence.size", "persistence.storageClass", "otlp.endpoint",
+		"persistence.size", "persistence.storageClass", "persistence.existingClaim", "otlp.endpoint",
 	} {
 		if !documented[name] {
 			t.Errorf("the README's configuration table no longer documents %s", name)
