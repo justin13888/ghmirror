@@ -51,6 +51,9 @@ type Metrics struct {
 
 	// SyncMetrics are defined in metrics_sync.go.
 	SyncMetrics
+
+	// LFSMetrics are defined in metrics_lfs.go.
+	LFSMetrics
 }
 
 // NewMetrics creates a fresh registry with every ghmirror metric registered.
@@ -83,6 +86,7 @@ func NewMetrics() *Metrics {
 	m.Writer = m.gauge("ghmirror_writer",
 		"Whether this process holds the single-writer lock and mirrors (1) or serves read-only (0).")
 	m.registerSync()
+	m.registerLFS()
 	return m
 }
 

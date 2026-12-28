@@ -52,7 +52,10 @@ type cycle struct {
 	log   *slog.Logger
 	span  trace.Span
 	// wg counts the work this cycle started.
-	wg           sync.WaitGroup
+	wg sync.WaitGroup
+	// lfs counts the LFS fetches it started. They are not part of the
+	// cycle: it is finished when the git data is mirrored.
+	lfs          sync.WaitGroup
 	paused       string
 	discoveryErr error
 	dispatched   int

@@ -39,6 +39,9 @@ func (s *Scheduler) job(ctx context.Context, c *cycle, id int64) {
 	case s.sem <- struct{}{}:
 		outcome = s.syncRepo(ctx, c, id)
 		<-s.sem
+		if outcome == outcomeOK {
+			s.fetchLFS(ctx, c, id)
+		}
 	case <-ctx.Done():
 	}
 	s.metrics.SyncOutcomes.WithLabelValues(outcome).Inc()

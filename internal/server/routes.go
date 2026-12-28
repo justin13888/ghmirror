@@ -21,7 +21,8 @@ const (
 	// AccessPublic: nothing. Only the sign-in routes and the stylesheet.
 	AccessPublic
 	// AccessRefused: nothing is needed because nothing is served: the
-	// fixed 403 for git services other than upload-pack.
+	// fixed 403 for git services other than upload-pack and, while LFS is
+	// on, the download of LFS objects.
 	AccessRefused
 )
 
@@ -45,6 +46,8 @@ func Routes() []RouteInfo {
 		{web.StylesheetPath, AccessPublic},
 		{githttp.Route{Kind: githttp.KindInfoRefs}.Template(), AccessCredential},
 		{githttp.Route{Kind: githttp.KindUploadPack}.Template(), AccessCredential},
+		{githttp.Route{Kind: githttp.KindLFSBatch}.Template(), AccessCredential},
+		{githttp.Route{Kind: githttp.KindLFSObject}.Template(), AccessCredential},
 		{githttp.Route{Kind: githttp.KindForbidden}.Template(), AccessRefused},
 	}
 	for _, template := range web.Templates() {
@@ -77,7 +80,7 @@ func (s *Server) classify(r *http.Request) route {
 	case web.StylesheetPath:
 		rt = route{template: p, handler: s.static}
 	default:
-		if g := githttp.Match(r); g.Kind == githttp.KindForbidden {
+		if g := s.git.Match(r); g.Kind == githttp.KindForbidden {
 			// Refused before authentication: the answer is the same fixed
 			// text for every path, and a client is not asked for a
 			// password only to be told no.

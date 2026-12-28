@@ -16,6 +16,7 @@ type summaryView struct {
 	Empty  bool
 	Tree   *treeView
 	Latest *commitRow
+	LFS    *lfsView
 }
 
 // summary is the repository's front page: how to clone it, its newest
@@ -31,6 +32,12 @@ func (h *Handler) summary(w http.ResponseWriter, r *http.Request, rc *repoCtx) {
 		CloneURL: rc.links.Clone(h.publicURL),
 		LastSync: h.when(rc.row.LastSuccessAt), LastError: truncate(rc.row.LastError, maxErrorShown),
 	}
+	objects, err := h.state.LFSOfRepo(ctx, rc.row.ID)
+	if err != nil {
+		h.internal(w, r, "count LFS objects", err)
+		return
+	}
+	view.LFS = newLFSView(objects)
 	rev, err := rc.repo.DefaultRev(ctx)
 	switch {
 	case errors.Is(err, mirror.ErrEmptyRepo):

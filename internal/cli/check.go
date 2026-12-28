@@ -82,6 +82,7 @@ func builtinChecks() []Check {
 	return []Check{
 		{Name: "config", Run: checkConfig},
 		{Name: "data dir", Run: checkDataDir},
+		{Name: "lfs dir", Run: checkLFSDir},
 		{Name: "git", Run: checkGit},
 		{Name: "state db", Run: checkStateDB},
 	}

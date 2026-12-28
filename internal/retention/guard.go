@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/justin13888/ghmirror/internal/config"
 	"github.com/justin13888/ghmirror/internal/obs"
 )
@@ -44,6 +46,9 @@ type GuardOptions struct {
 	Path string
 	// MinFree is the threshold; its zero value disables the guard.
 	MinFree config.MinFree
+	// LFS makes this the guard of the LFS objects' volume: it reports on
+	// the metrics of that volume and pauses nothing but LFS fetches.
+	LFS bool
 	// Probe measures the volume; Statfs when nil.
 	Probe   Probe
 	Logger  *slog.Logger
@@ -58,7 +63,7 @@ type Guard struct {
 	minFree config.MinFree
 	probe   Probe
 	log     *slog.Logger
-	metrics *obs.Metrics
+	metrics guardMetrics
 
 	mu      sync.Mutex
 	tripped bool
@@ -70,21 +75,46 @@ type Guard struct {
 	total    uint64
 }
 
+// guardMetrics are where a guard reports what it measured. paused is nil for
+// a guard that does not pause syncing.
+type guardMetrics struct {
+	free, total prometheus.Gauge
+	probeErrors prometheus.Counter
+	paused      *prometheus.GaugeVec
+}
+
+func (m guardMetrics) setPaused(reason string, paused bool) {
+	if m.paused == nil {
+		return
+	}
+	v := 0.0
+	if paused {
+		v = 1
+	}
+	m.paused.WithLabelValues(reason).Set(v)
+}
+
 // NewGuard returns a guard that has not measured anything yet and is not
 // tripped.
 func NewGuard(opts GuardOptions) *Guard {
-	g := &Guard{path: opts.Path, minFree: opts.MinFree, probe: opts.Probe, log: opts.Logger, metrics: opts.Metrics}
+	g := &Guard{path: opts.Path, minFree: opts.MinFree, probe: opts.Probe, log: opts.Logger}
 	if g.probe == nil {
 		g.probe = Statfs
 	}
 	if g.log == nil {
 		g.log = obs.Discard()
 	}
-	if g.metrics == nil {
-		g.metrics = obs.NewMetrics()
+	m := opts.Metrics
+	if m == nil {
+		m = obs.NewMetrics()
 	}
-	g.metrics.Paused.WithLabelValues(PauseReason).Set(0)
-	g.metrics.Paused.WithLabelValues(PauseUnknown).Set(0)
+	g.metrics = guardMetrics{free: m.DiskFree, total: m.DiskTotal, probeErrors: m.DiskProbeErrors, paused: m.Paused}
+	if opts.LFS {
+		g.log = g.log.With("volume", "lfs")
+		g.metrics = guardMetrics{free: m.LFSDiskFree, total: m.LFSDiskTotal, probeErrors: m.LFSDiskProbeErrors}
+	}
+	g.metrics.setPaused(PauseReason, false)
+	g.metrics.setPaused(PauseUnknown, false)
 	return g
 }
 
@@ -107,19 +137,19 @@ func (g *Guard) measure(logFailure bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err != nil {
-		g.metrics.DiskProbeErrors.Inc()
+		g.metrics.probeErrors.Inc()
 		if logFailure {
 			g.log.Warn("disk guard: cannot measure the data volume", "error", err.Error(), "measured_before", g.measured)
 		}
 		if !g.measured && g.minFree != (config.MinFree{}) {
 			g.tripped, g.unknown = true, true
-			g.metrics.Paused.WithLabelValues(PauseUnknown).Set(1)
+			g.metrics.setPaused(PauseUnknown, true)
 		}
 		return g.tripped
 	}
 	g.free, g.total = free, total
-	g.metrics.DiskFree.Set(float64(free))
-	g.metrics.DiskTotal.Set(float64(total))
+	g.metrics.free.Set(float64(free))
+	g.metrics.total.Set(float64(total))
 	tripped := g.minFree.Below(free, total)
 	if tripped != g.tripped || g.unknown {
 		if tripped {
@@ -129,13 +159,24 @@ func (g *Guard) measure(logFailure bool) bool {
 		}
 	}
 	g.tripped, g.measured, g.unknown = tripped, true, false
-	paused := 0.0
-	if tripped {
-		paused = 1
-	}
-	g.metrics.Paused.WithLabelValues(PauseReason).Set(paused)
-	g.metrics.Paused.WithLabelValues(PauseUnknown).Set(0)
+	g.metrics.setPaused(PauseReason, tripped)
+	g.metrics.setPaused(PauseUnknown, false)
 	return tripped
+}
+
+// Room measures the volume and reports whether n more bytes fit on it
+// without going below the threshold. A volume that could never be measured
+// has room only when the guard is disabled.
+func (g *Guard) Room(n uint64) bool {
+	if g.Recheck() {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.measured {
+		return true
+	}
+	return n <= g.free && !g.minFree.Below(g.free-n, g.total)
 }
 
 // Tripped returns the answer of the last measurement without measuring

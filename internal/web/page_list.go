@@ -106,6 +106,7 @@ type statusView struct {
 	PausedReason string
 	Counts       []statusCount
 	Failing      []listRow
+	LFS          *lfsView
 }
 
 func (h *Handler) statusPage(w http.ResponseWriter, r *http.Request) {
@@ -140,5 +141,11 @@ func (h *Handler) statusPage(w http.ResponseWriter, r *http.Request) {
 		st.Failing = st.Failing[:maxListed]
 	}
 	view.Failing = h.listRows(st.Failing)
+	objects, err := h.state.LFSTotals(ctx)
+	if err != nil {
+		h.internal(w, r, "count LFS objects", err)
+		return
+	}
+	view.LFS = newLFSView(objects)
 	h.render(w, r, http.StatusOK, "status", page{Title: "Sync status", Data: view})
 }

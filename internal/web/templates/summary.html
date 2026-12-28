@@ -5,6 +5,9 @@
 <p class="muted">Git asks for a password: use a <a href="/auth/credential">clone credential</a>, with any user name. This mirror is read-only.</p>
 <p class="muted">Last successful sync: {{template "time" .LastSync}}</p>
 {{if .LastError}}<p class="error">Last sync error: {{.LastError}}</p>{{end}}
+{{with .LFS}}<p class="muted">Git LFS objects stored: {{.Objects}} ({{.Size}})</p>
+{{range .Missing}}<p class="notice">Git LFS objects missing: {{.Count}} {{.Text}}</p>{{end}}
+{{if .LastError}}<p class="error">Last Git LFS error: {{.LastError}}</p>{{end}}{{end}}
 </section>
 {{if .Empty}}<p class="notice">This repository is empty: it has no commits.</p>{{end}}
 {{with .Latest}}<p class="latest"><a href="{{.URL}}"><code>{{short .SHA}}</code></a> {{.Subject}} <span class="muted">· {{.Author}} · {{template "time" .When}}</span></p>{{end}}

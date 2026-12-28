@@ -15,6 +15,7 @@ import (
 
 	"github.com/justin13888/ghmirror/internal/auth"
 	"github.com/justin13888/ghmirror/internal/config"
+	"github.com/justin13888/ghmirror/internal/lfs"
 	"github.com/justin13888/ghmirror/internal/sched"
 	"github.com/justin13888/ghmirror/internal/server"
 	"github.com/justin13888/ghmirror/internal/state"
@@ -48,6 +49,9 @@ func wirePublic(c *Components, scheduler *sched.Scheduler) error {
 		OIDCMachineAudience: cfg.OIDCMachineAudience,
 		SessionKey:          key, State: c.State, Mirror: c.Mirrors, Git: c.Git, TmpDir: c.Layout.Tmp,
 		Clock: c.Clock, Logger: c.Logger, Metrics: c.Metrics, Tracer: c.Tracing.Tracer(),
+	}
+	if c.LFS != nil {
+		opts.LFS = lfs.NewReader(c.State, c.LFS)
 	}
 	if scheduler != nil {
 		// Assigned only when there is one: a nil *sched.Scheduler inside

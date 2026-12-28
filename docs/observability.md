@@ -82,6 +82,20 @@ shutdown and `1` if a service failed or did not stop within 20 seconds.
 | `ghmirror_upload_pack_in_flight` | gauge | | Smart-HTTP git children currently running. |
 | `ghmirror_upload_pack_slots` | gauge | | Smart-HTTP git children that may run at once; further requests get 503. |
 | `ghmirror_upload_pack_requests_total` | counter | `outcome` | Smart-HTTP requests by outcome (ok, error, canceled, busy, forbidden, unsynced). |
+| `ghmirror_lfs_objects` | gauge | | Git LFS objects stored, each counted once however many repositories reference it. |
+| `ghmirror_lfs_stored_bytes` | gauge | | Bytes of the Git LFS objects stored. |
+| `ghmirror_lfs_missing_objects` | gauge | `reason` | Git LFS objects referenced by a repository and not stored, by reason (pending, too_large, budget, disk, error). |
+| `ghmirror_lfs_scans_total` | counter | `outcome` | Searches of new history for Git LFS pointers by outcome (ok, error). |
+| `ghmirror_lfs_fetches_total` | counter | `outcome` | Git LFS objects asked of upstream by outcome (ok, error, canceled). |
+| `ghmirror_lfs_fetched_bytes_total` | counter | | Bytes of Git LFS objects fetched from upstream and stored. |
+| `ghmirror_lfs_removed_objects_total` | counter | | Git LFS objects removed because no mirrored history references them any more. |
+| `ghmirror_lfs_removed_bytes_total` | counter | | Bytes freed by removing Git LFS objects. |
+| `ghmirror_lfs_disk_free_bytes` | gauge | | Free bytes on the volume of the Git LFS objects, as its guard last measured them. |
+| `ghmirror_lfs_disk_total_bytes` | gauge | | Capacity of the volume of the Git LFS objects in bytes, as its guard last measured it. |
+| `ghmirror_lfs_disk_probe_errors_total` | counter | | Failed attempts to measure the volume of the Git LFS objects. |
+| `ghmirror_lfs_requests_total` | counter | `operation`, `outcome` | Requests of Git LFS clients by operation (batch, download) and outcome (ok, not_found, refused, unsynced, busy, canceled, error). |
+
+The `ghmirror_lfs_*` metrics stay at zero or absent while `GHM_LFS` is off.
 
 Label values are fixed sets. The `command` label is the git subcommand only
 (`fetch`, `ls-remote`, ...); arguments, URLs and repository names never

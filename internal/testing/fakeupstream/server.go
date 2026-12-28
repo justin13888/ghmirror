@@ -70,6 +70,8 @@ type Server struct {
 	redirect  string
 
 	authenticator func(username, password, path string) bool
+
+	lfs lfsServer
 }
 
 // New starts a server that requires DefaultUsername / DefaultPassword. It is
@@ -173,6 +175,10 @@ func (s *Server) Hits() int {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, lfsStore) {
+		s.lfs.serveObject(w, r)
+		return
+	}
 	user, pass, ok := r.BasicAuth()
 	s.mu.Lock()
 	s.hits++
@@ -226,6 +232,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if hook != nil {
 		hook(req)
+	}
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, lfsBatchSuffix) {
+		s.lfs.serveBatch(w, r, body)
+		return
 	}
 
 	out := w

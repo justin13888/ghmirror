@@ -85,7 +85,7 @@ func (s *spool) write(p []byte, tmpDir string) error {
 //
 // Each read has stall to make progress and the whole body has total; more
 // than limit bytes is errBodyTooLarge.
-func (h *Handler) receive(w http.ResponseWriter, r *http.Request) (*spool, error) {
+func (h *Handler) receive(w http.ResponseWriter, r *http.Request, limit int64) (*spool, error) {
 	rc := http.NewResponseController(w)
 	// The deadlines are best effort where the transport has none (tests
 	// with a recorder); a real connection always has them. After a failure
@@ -103,7 +103,7 @@ func (h *Handler) receive(w http.ResponseWriter, r *http.Request) (*spool, error
 		_ = rc.SetReadDeadline(deadline)
 		n, err := r.Body.Read(buf)
 		total += int64(n)
-		if total > h.maxBody {
+		if total > limit {
 			s.Close()
 			return nil, errBodyTooLarge
 		}
