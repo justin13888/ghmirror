@@ -291,7 +291,8 @@ func TestHighlightWithinBudget(t *testing.T) {
 // A lexer is stopped at the token during which its page gave up, merged or
 // not, and one whose expression runs away is cut off: both print nothing.
 func TestFormatStopsMidway(t *testing.T) {
-	stop, matched := make(chan struct{}), 0
+	var stop chan struct{}
+	matched := 0
 	count := chroma.EmitterFunc(func(groups []string, _ *chroma.LexerState) iter.Seq[chroma.Token] {
 		if matched++; matched == 3 {
 			close(stop)
@@ -303,8 +304,17 @@ func TestFormatStopsMidway(t *testing.T) {
 			return chroma.Rules{"root": {{Pattern: pattern, Type: emit}}}
 		})
 	}
-	if out, ok := format(lexer(`x`, count), strings.Repeat("x", 100), stop); ok || out != "" || matched != 3 {
-		t.Errorf("stopped at token 3: %v %q after %d tokens", ok, out, matched)
+	// The library reads a template's language to the end before its first
+	// token, then its root through a coroutine.
+	for name, l := range map[string]chroma.Lexer{
+		"plain":             lexer(`x`, count),
+		"template language": chroma.DelegatingLexer(lexers.Fallback, lexer(`x`, count)),
+		"template root":     chroma.DelegatingLexer(lexer(`x`, count), lexer(`x`, chroma.Other)),
+	} {
+		stop, matched = make(chan struct{}), 0
+		if out, ok := format(l, "-"+strings.Repeat("x", 100), stop); ok || out != "" || matched != 3 {
+			t.Errorf("%s stopped at match 3: %v %q after %d matches", name, ok, out, matched)
+		}
 	}
 	if out, ok := format(lexer(`x`, chroma.Comment), "xx", nil); !ok || !strings.Contains(string(out), ">xx<") {
 		t.Errorf("like tokens were not merged: %v %q", ok, out)
