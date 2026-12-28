@@ -1,12 +1,17 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alecthomas/chroma/v3/styles"
 
 	"github.com/justin13888/ghmirror/internal/state"
 )
@@ -186,6 +191,74 @@ func TestStatic(t *testing.T) {
 		if w := get(http.MethodGet, target, ""); w.Code != http.StatusNotFound {
 			t.Errorf("%s: %d", target, w.Code)
 		}
+	}
+}
+
+// cssRule is one rule as the highlighter writes it: a line of its own, after
+// a comment naming the token type.
+var cssRule = regexp.MustCompile(`^/\*.*?\*/ (.+?) \{ (.*?);? \}$`)
+
+// declarations is what a highlighting stylesheet sets while the system asks
+// for a colour scheme, keyed by selector and property. Of two rules for one
+// selector the later wins, as in a browser.
+func declarations(t *testing.T, css, scheme string) map[string]string {
+	t.Helper()
+	set, applies := map[string]string{}, true
+	for line := range strings.Lines(css) {
+		line = strings.TrimSpace(line)
+		if query, ok := strings.CutPrefix(line, "@media "); ok {
+			applies = query == "(prefers-color-scheme: "+scheme+") {"
+			continue
+		}
+		if line == "}" {
+			applies = true
+			continue
+		}
+		rule := cssRule.FindStringSubmatch(line)
+		if rule == nil {
+			t.Fatalf("not a rule: %q", line)
+		}
+		if !applies {
+			continue
+		}
+		for declaration := range strings.SplitSeq(rule[2], "; ") {
+			property, value, _ := strings.Cut(declaration, ": ")
+			set[rule[1]+" "+property] = value
+		}
+	}
+	return set
+}
+
+// Each colour scheme gets its own highlighting style and nothing of the
+// other's: a class only the light style colours must not keep that colour on
+// the dark background.
+func TestHighlightCSSKeepsSchemesApart(t *testing.T) {
+	css, err := highlightCSS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]string{}
+	for scheme, style := range map[string]string{"light": "github", "dark": "github-dark"} {
+		var alone bytes.Buffer
+		if err := codeFormatter.WriteCSS(&alone, styles.Get(style)); err != nil {
+			t.Fatal(err)
+		}
+		want[scheme] = declarations(t, alone.String(), scheme)
+		got := declarations(t, string(css), scheme)
+		for key, value := range got {
+			if own, ok := want[scheme][key]; !ok || own != value {
+				t.Errorf("%s theme: %s is %q, want %q", scheme, key, value, own)
+			}
+		}
+		if !maps.Equal(got, want[scheme]) {
+			t.Errorf("%s theme: %d declarations, want the %d of %s", scheme, len(got), len(want[scheme]), style)
+		}
+	}
+	// The styles still differ in the classes they cover, or the above proves
+	// nothing.
+	const identifier = ".chroma .nx color"
+	if _, dark := want["dark"][identifier]; dark || want["light"][identifier] == "" {
+		t.Errorf("%s: light %q, dark %q", identifier, want["light"][identifier], want["dark"][identifier])
 	}
 }
 
