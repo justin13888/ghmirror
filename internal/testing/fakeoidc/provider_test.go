@@ -211,3 +211,49 @@ func TestProviderEnforcesTheProtocol(t *testing.T) {
 		t.Error("DiscoveryError: discovery still works")
 	}
 }
+
+// Introspection answers only its own client, and only about tokens it
+// issued that are neither expired nor revoked.
+func TestIntrospection(t *testing.T) {
+	p := New(t)
+	p.SetClientSecret(DefaultClientSecret)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	p.SetNow(func() time.Time { return now })
+	ask := func(token, secret string) (int, map[string]any) {
+		t.Helper()
+		resp, err := http.PostForm(p.URL+"/introspect", url.Values{ //nolint:gosec // G107: the fake provider
+			"token": {token}, "client_id": {p.ClientID}, "client_secret": {secret},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, body
+	}
+	token := p.IssueMachineToken(MachineToken{Subject: "bot", Audience: []string{"a"}, Expires: now.Add(time.Minute)})
+	if code, body := ask(token, DefaultClientSecret); code != http.StatusOK || body["active"] != true || body["sub"] != "bot" || body["aud"] != "a" {
+		t.Errorf("a good token: %d %v", code, body)
+	}
+	if code, body := ask(token, "wrong"); code != http.StatusUnauthorized || body["error"] != "invalid_client" {
+		t.Errorf("a wrong client secret: %d %v", code, body)
+	}
+	if _, body := ask("unknown", DefaultClientSecret); body["active"] != false || len(body) != 1 {
+		t.Errorf("an unknown token: %v", body)
+	}
+	now = now.Add(time.Minute)
+	if _, body := ask(token, DefaultClientSecret); body["active"] != false {
+		t.Errorf("an expired token: %v", body)
+	}
+	token = p.IssueMachineToken(MachineToken{Subject: "bot", Audience: []string{"a", "b"}, Expires: now.Add(time.Minute)})
+	p.RevokeMachineToken(token)
+	if _, body := ask(token, DefaultClientSecret); body["active"] != false {
+		t.Errorf("a revoked token: %v", body)
+	}
+	if p.IntrospectionHits() != 5 {
+		t.Errorf("%d hits, want 5", p.IntrospectionHits())
+	}
+}

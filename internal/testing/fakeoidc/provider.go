@@ -106,6 +106,7 @@ type Provider struct {
 	userinfoHits int
 	pushHits     int
 	strict       *strict // nil unless RequireClientKey was called
+	machine      machine // introspect.go
 }
 
 // New starts a provider that signs in a default user and demands no client
@@ -125,6 +126,7 @@ func New(tb testing.TB) *Provider {
 	mux.HandleFunc("/token", p.token)
 	mux.HandleFunc("/keys", p.keys)
 	mux.HandleFunc("/userinfo", p.userinfo)
+	mux.HandleFunc("/introspect", p.introspect)
 	p.srv = httptest.NewServer(mux)
 	p.URL = p.srv.URL
 	tb.Cleanup(p.srv.Close)
@@ -180,7 +182,7 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 
 func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
-	faults, strict := p.faults, p.strict
+	faults, strict, introspection := p.faults, p.strict, p.machine.faults
 	p.mu.Unlock()
 	if faults.DiscoveryError {
 		http.Error(w, "discovery is down", http.StatusInternalServerError)
@@ -202,6 +204,7 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	if strict != nil {
 		strict.describe(doc, p.URL, faults)
 	}
+	introspection.describe(doc, p.URL)
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -303,21 +306,6 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	redirect.RawQuery = out.Encode()
 	http.Redirect(w, r, redirect.String(), http.StatusFound) //nolint:gosec // G710: a test fake redirecting to its client
-}
-
-// clientAuth reads the client credentials from HTTP Basic or the form.
-func clientAuth(r *http.Request) (id, secret string) {
-	if user, pass, ok := r.BasicAuth(); ok {
-		// RFC 6749 section 2.3.1: both are form-encoded inside Basic.
-		if u, err := url.QueryUnescape(user); err == nil {
-			user = u
-		}
-		if s, err := url.QueryUnescape(pass); err == nil {
-			pass = s
-		}
-		return user, pass
-	}
-	return r.PostFormValue("client_id"), r.PostFormValue("client_secret")
 }
 
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
