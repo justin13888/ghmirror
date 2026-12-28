@@ -20,8 +20,8 @@ import (
 )
 
 // hostileReadmes are inputs shaped to exhaust a markdown renderer: nesting
-// that has made parsers quadratic, and tables whose missing cells render to
-// gigabytes at 64 KiB.
+// that has made parsers quadratic, tables whose missing cells render to
+// gigabytes at 64 KiB, and long references used many times over.
 var hostileReadmes = map[string]string{
 	"quote run":       strings.Repeat(">", 60<<10),
 	"spaced quotes":   strings.Repeat("> ", 30<<10),
@@ -35,13 +35,17 @@ var hostileReadmes = map[string]string{
 	"many tables":     strings.Repeat(paddedTable("", 100, 100)+"\n", 10),
 	// U+00A0 is blank to Unicode but text to the parser: the paragraph goes on.
 	"no-break spaces": strings.Repeat(strings.Repeat("[", 20)+"\n\u00a0\n", 10),
+	"reused link":     "[a]: http://e/" + strings.Repeat("x", 30000) + "\n\n" + strings.Repeat("[a]", 10000),
+	"reused image":    "[a]: " + strings.Repeat("x", 30000) + "\n\n" + strings.Repeat("![a]", 8000),
+	"reused title":    "[a]: b\n  '" + strings.Repeat("x\n", 15000) + "'\n\n" + strings.Repeat("[a] ", 8000),
+	"reused refusal":  "[a]: data:" + strings.Repeat("x", 30000) + "\n\n" + strings.Repeat("[a] ", 8000),
 }
 
-// A README built to stall the parser is refused before the parser sees it,
-// shown as text, and counted. The handler has no render budget and every
-// slot is free, so the only fallback left is the screen: a document that
-// got past it would be parsed to the end and arrive as markdown.
-func TestHostileReadmeNeverReachesTheParser(t *testing.T) {
+// A README built to exhaust the parser or the renderer is refused before it
+// gets there, shown as text, and counted. The handler has no render budget
+// and every slot is free, so the only fallback left is a refusal: a document
+// that got past the limits would arrive as markdown.
+func TestHostileReadmeIsShownAsText(t *testing.T) {
 	e := newEnv(t, Options{RenderBudget: -1})
 	branch := 0
 	for name, src := range hostileReadmes {

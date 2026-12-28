@@ -122,7 +122,11 @@ func TestRenderMarkdown(t *testing.T) {
 			want: []string{"1 &lt; 2 &amp; &quot;quotes&quot; &lt;b&gt; &lt;i&gt;"},
 		},
 	} {
-		out := string(renderMarkdown([]byte(tc.src), testLinks("")))
+		html, ok := renderMarkdown([]byte(tc.src), testLinks(""))
+		if !ok {
+			t.Errorf("%s: refused", name)
+		}
+		out := string(html)
 		for _, want := range tc.want {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s: output lacks %q:\n%s", name, want, out)
@@ -162,9 +166,28 @@ func TestMarkdownHostile(t *testing.T) {
 		}
 	}
 	for name, src := range hostileReadmes {
-		if name != "over the cap" && !markdownHostile([]byte(src)) {
+		if name == "over the cap" || markdownHostile([]byte(src)) {
+			continue
+		}
+		if _, ok := renderMarkdown([]byte(src), testLinks("")); ok {
 			t.Errorf("%s: not recognised", name)
 		}
+	}
+}
+
+// The limit is on what links expand to, page path included, not on how many
+// there are or how often a reference is used.
+func TestMarkdownLinkBytes(t *testing.T) {
+	badge := "[a]: https://e.example/" + strings.Repeat("x", 100) + " \"title\"\n\n" + strings.Repeat("[a] ", 5000)
+	if _, ok := renderMarkdown([]byte(badge), testLinks("")); !ok {
+		t.Error("a short reference used often was refused")
+	}
+	relative := []byte(strings.Repeat("[a](b) ", 5000))
+	if _, ok := renderMarkdown(relative, testLinks("docs")); !ok {
+		t.Error("many relative links were refused")
+	}
+	if _, ok := renderMarkdown(relative, testLinks(strings.Repeat("deep/", 200))); ok {
+		t.Error("relative links under a long path were not refused")
 	}
 }
 
@@ -179,7 +202,8 @@ func FuzzRenderMarkdown(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, src string) {
-		out := strings.ToLower(string(renderMarkdown([]byte(src), testLinks("d"))))
+		html, _ := renderMarkdown([]byte(src), testLinks("d"))
+		out := strings.ToLower(string(html))
 		for _, bad := range []string{"<script", "<iframe", "<object", "<embed", "<style", "<form", "<svg", "<base", "<meta", "<link"} {
 			if strings.Contains(out, bad) {
 				t.Fatalf("output has %q:\n%s", bad, out)

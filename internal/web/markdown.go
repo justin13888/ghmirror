@@ -37,8 +37,9 @@ var (
 
 const (
 	// maxMarkdown is the largest README rendered as markdown; a larger one
-	// is shown as text. Goldmark's worst case, a table, grows with the
-	// square of the input.
+	// is shown as text. Output can still grow with the square of that,
+	// from padded tables and reused link references; the limits below
+	// bound both.
 	maxMarkdown = 64 << 10
 	// maxMarkdownNesting is how deep block quotes and list items, or open
 	// brackets and parentheses within one paragraph, may go before a
@@ -49,12 +50,19 @@ const (
 	// short rows renders to gigabytes. A table whose rows are written out
 	// takes at least a byte per cell and never gets here.
 	maxMarkdownCells = maxMarkdown
+	// maxMarkdownLinkBytes is how many bytes of destinations and titles
+	// the links and images of a document may come to. Every use of a
+	// reference repeats the whole of its definition, and every relative
+	// link gains the path of its page, so a small document can ask for
+	// hundreds of megabytes.
+	maxMarkdownLinkBytes = 1 << 20
 )
 
 // markdownHostile reports input shaped to make the parser slow or its
 // output huge: container markers or unclosed link syntax nested far beyond
 // what writing produces, or tables of mostly missing cells. It errs on the
-// side of refusing; the cost of a refusal is a README shown as text.
+// side of refusing; the cost of a refusal is a README shown as text. What
+// links expand to is only known once parsed: renderMarkdown bounds that.
 func markdownHostile(src []byte) bool {
 	brackets, parens, columns, cells := 0, 0, 0, 0
 	for line := range bytes.SplitSeq(src, []byte{'\n'}) {
@@ -137,13 +145,21 @@ func (h *Handler) markdown(ctx context.Context, key string, src []byte, links md
 	if out, ok := h.renders.cached(key); ok {
 		return out, true
 	}
+	accepted := false // written by the job, read only once it has ended
 	out, ok := h.renders.run(ctx, renderMarkdownKind, func(<-chan struct{}) template.HTML {
-		return renderMarkdown(src, links) // goldmark cannot be stopped part-way
+		var html template.HTML
+		html, accepted = renderMarkdown(src, links) // goldmark cannot be stopped part-way
+		return html
 	})
-	if ok {
-		h.renders.store(key, out)
+	if !ok {
+		return "", false
 	}
-	return out, ok
+	if !accepted {
+		h.renders.fallback(renderMarkdownKind)
+		return "", false
+	}
+	h.renders.store(key, out)
+	return out, true
 }
 
 // mdLinks resolves the links of a markdown file at dir in rev.
@@ -212,23 +228,30 @@ func (m mdLinks) resolve(dest string, image bool) (target string, remote, ok boo
 
 // renderMarkdown turns untrusted markdown into HTML that is safe to embed:
 // no raw HTML, links only to safe schemes or into the repository, and no
-// image fetched from anywhere but this server.
-func renderMarkdown(src []byte, links mdLinks) template.HTML {
+// image fetched from anywhere but this server. It reports false, before
+// rendering, when links and images exceed maxMarkdownLinkBytes.
+func renderMarkdown(src []byte, links mdLinks) (template.HTML, bool) {
 	doc := markdownParser.Parse(src)
 	var replace []ast.Node
+	linkBytes := 0
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
 		switch node := n.(type) {
 		case *ast.Link:
-			if target, _, ok := links.resolve(node.Destination.Value(src), false); ok {
+			dest := node.Destination.Value(src)
+			target, _, ok := links.resolve(dest, false)
+			linkBytes += max(len(dest), len(target)) + len(node.Title.Value(src))
+			if ok {
 				node.Destination = literal(target)
 			} else {
 				replace = append(replace, n)
 			}
 		case *ast.Image:
-			target, remote, ok := links.resolve(node.Destination.Value(src), true)
+			dest := node.Destination.Value(src)
+			target, remote, ok := links.resolve(dest, true)
+			linkBytes += max(len(dest), len(target)) + len(node.Title.Value(src))
 			if ok && !remote {
 				node.Destination = literal(target)
 				// The renderer leaves code spans and autolinks out of the alt text.
@@ -243,18 +266,24 @@ func renderMarkdown(src []byte, links mdLinks) template.HTML {
 				replace = append(replace, n)
 			}
 		}
+		if linkBytes > maxMarkdownLinkBytes {
+			return ast.WalkStop, nil
+		}
 		return ast.WalkContinue, nil
 	})
+	if linkBytes > maxMarkdownLinkBytes {
+		return "", false
+	}
 	for _, n := range replace {
 		demote(n, src, links)
 	}
 	var buf bytes.Buffer
 	if err := markdownRenderer.Render(&buf, src, doc); err != nil {
-		return template.HTML(template.HTMLEscapeString(string(src))) //nolint:gosec // G203: escaped just here
+		return template.HTML(template.HTMLEscapeString(string(src))), true //nolint:gosec // G203: escaped just here
 	}
 	// Safe to mark as HTML: goldmark escapes all text and attribute values
 	// and was not given WithUnsafe, and every URL was vetted above.
-	return template.HTML(buf.String()) //nolint:gosec // G203: see above
+	return template.HTML(buf.String()), true //nolint:gosec // G203: see above
 }
 
 // literal is a node value taken as it is: already decoded, so that nothing
