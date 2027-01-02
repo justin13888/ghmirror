@@ -29,7 +29,7 @@ jobs:
         with:
           path: .cache/kubeconform
           key: kubeconform-${{ hashFiles('scripts/chart.sh') }}
-      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
+      - uses: getkono/vibe-check@a83081ac680d53e407ebea9f0b6d20432becc075 # v0.3.0
         env:
           # Empty on a push. Checked by `mise run commits:title`.
           PR_TITLE: ${{ github.event.pull_request.title }}
